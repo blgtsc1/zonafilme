@@ -12,6 +12,7 @@ export interface SubtitleRecord {
   source: 'auto' | 'manual';
   releaseName: string;
   imdbId?: string;
+  offsetSec?: number;
   updatedAt: number;
 }
 
@@ -118,6 +119,10 @@ export function sanitizeSlugKey(raw: string): string {
 }
 
 export function toPublicInfo(rec: SubtitleRecord): SubtitlePublicInfo {
+  const offsetSec =
+    typeof rec.offsetSec === 'number' && Number.isFinite(rec.offsetSec)
+      ? Math.round(rec.offsetSec * 10) / 10
+      : 0;
   return {
     slug: rec.slug,
     url: `/api/subtitles/file/${encodeURIComponent(rec.fileName)}?v=${rec.updatedAt}`,
@@ -126,6 +131,7 @@ export function toPublicInfo(rec: SubtitleRecord): SubtitlePublicInfo {
     source: rec.source,
     releaseName: rec.releaseName,
     imdbId: rec.imdbId,
+    offsetSec,
     updatedAt: rec.updatedAt,
   };
 }
@@ -162,9 +168,52 @@ export function listAllSubtitleRecords(): Record<string, SubtitlePublicInfo> {
   return out;
 }
 
+function parseVttSeconds(raw: string): number {
+  const parts = raw.trim().replace(',', '.').split(':');
+  if (parts.length === 3) {
+    return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+  }
+  if (parts.length === 2) {
+    return Number(parts[0]) * 60 + Number(parts[1]);
+  }
+  return Number(raw) || 0;
+}
+
+function formatVttSeconds(totalSeconds: number): string {
+  const clamped = Math.max(0, totalSeconds);
+  const totalMs = Math.round(clamped * 1000);
+  const hrs = Math.floor(totalMs / 3_600_000);
+  const mins = Math.floor((totalMs % 3_600_000) / 60_000);
+  const secs = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+function applyOffsetToVtt(vttContent: string, offsetSec: number): string {
+  if (!offsetSec || !Number.isFinite(offsetSec)) return vttContent;
+  // Positive offsetSec shifts subtitles EARLIER (matching player formula t = videoTime + offsetSec,
+  // i.e., cue originally at 15s with +3s offset appears at 12s).
+  // Wait: let's keep intuitive convention:
+  //   offsetSec = -2.0 -> subtitles appear 2s EARLIER (subtract 2s from cue times)
+  //   offsetSec = +2.0 -> subtitles appear 2s LATER (add 2s to cue times)
+  const tsLineRegex =
+    /^(\d{1,2}:\d{2}(?::\d{2})?\.\d{3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?\.\d{3})(.*)$/;
+
+  return vttContent
+    .split('\n')
+    .map((line) => {
+      const m = tsLineRegex.exec(line.trim());
+      if (!m) return line;
+      const nextStart = Math.max(0, parseVttSeconds(m[1]) + offsetSec);
+      const nextEnd = Math.max(nextStart + 0.1, parseVttSeconds(m[2]) + offsetSec);
+      return `${formatVttSeconds(nextStart)} --> ${formatVttSeconds(nextEnd)}${m[3] || ''}`;
+    })
+    .join('\n');
+}
+
 export function readSubtitleFile(fileName: string): string | null {
   const clean = (fileName || '').trim();
-  if (!/^[a-z0-9][a-z0-9._-]{1,180}\.vtt$/i.test(clean) || clean.includes('..')) {
+  if (!/^[a-z0-9_][a-z0-9._-]{1,180}\.vtt$/i.test(clean) || clean.includes('..')) {
     return null;
   }
   const rt = getRuntime();
@@ -172,10 +221,30 @@ export function readSubtitleFile(fileName: string): string | null {
   if (!fullPath.startsWith(rt.dir)) return null;
   try {
     if (!fs.existsSync(fullPath)) return null;
-    return fs.readFileSync(fullPath, 'utf8');
+    const raw = fs.readFileSync(fullPath, 'utf8');
+    const matchedRec = Object.values(rt.store.items).find((item) => item.fileName === clean);
+    const offsetSec =
+      matchedRec && typeof matchedRec.offsetSec === 'number' && Number.isFinite(matchedRec.offsetSec)
+        ? matchedRec.offsetSec
+        : 0;
+    return offsetSec !== 0 ? applyOffsetToVtt(raw, offsetSec) : raw;
   } catch {
     return null;
   }
+}
+
+export function updateSubtitleOffset(slug: string, offsetSecInput: number): SubtitleRecord {
+  const rt = getRuntime();
+  const key = sanitizeSlugKey(slug);
+  const rec = key ? rt.store.items[key] : null;
+  if (!rec) {
+    throw new Error('Acest film nu are o subtitrare salvată.');
+  }
+  const clamped = Math.max(-600, Math.min(600, Math.round(offsetSecInput * 10) / 10));
+  rec.offsetSec = clamped;
+  rec.updatedAt = Date.now();
+  saveMap(rt);
+  return rec;
 }
 
 export function deleteSubtitleRecord(slug: string): boolean {
@@ -570,11 +639,19 @@ function scoreSubtitleCandidate(item: {
   if (/^(ron|rum|ro)$/i.test(item.lang)) score += 1000;
   else if (/^(eng|en)$/i.test(item.lang)) score += 200;
 
-  if (/bluray|bdrip|brrip|web-?dl|webrip|1080p|720p|remux/i.test(text)) score += 60;
-  else if (/dvd|hdtv/i.test(text)) score += 30;
+  if (/web-?dl|webrip|amzn|nf\.|netflix|dsnp|hmax|atvp|bluray|bdrip|brrip|1080p|720p|2160p|remux/i.test(text)) {
+    score += 120;
+  } else if (/hdtv|dvdrip|dvd/i.test(text)) {
+    score += 30;
+  }
 
-  if (/\b(cam|hdcam|ts|hdts|telesync|scr|screener|workprint)\b/i.test(text)) score -= 80;
-  if (item.fpsMilli === 23976 || item.fpsMilli === 24000) score += 15;
+  if (/\b(cam|hdcam|ts|hdts|telesync|scr|screener|workprint|r5|telecine)\b/i.test(text)) {
+    score -= 150;
+  }
+  if (/\bpal\b/i.test(text) || item.fpsMilli === 25000) {
+    score -= 50;
+  }
+  if (item.fpsMilli === 23976 || item.fpsMilli === 24000) score += 25;
   if (/\.srt$/i.test(item.releaseName)) score += 10;
 
   return score;
@@ -659,6 +736,7 @@ export async function searchRemoteSubtitles(params: {
         langLabel: isRo ? 'Română' : 'Engleză',
         releaseName,
         format: format || 'SRT',
+        fps: s.fpsMilli ? `${(s.fpsMilli / 1000).toFixed(3).replace(/\.?0+$/, '')} fps` : undefined,
         score,
         provider: 'OpenSubtitles',
       });

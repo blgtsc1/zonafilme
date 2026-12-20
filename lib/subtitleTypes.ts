@@ -6,6 +6,7 @@ export interface SubtitlePublicInfo {
   source: 'auto' | 'manual';
   releaseName: string;
   imdbId?: string;
+  offsetSec: number;
   updatedAt: number;
 }
 
@@ -16,6 +17,7 @@ export interface RemoteSubtitleCandidate {
   langLabel: string;
   releaseName: string;
   format: string;
+  fps?: string;
   score: number;
   provider: string;
 }

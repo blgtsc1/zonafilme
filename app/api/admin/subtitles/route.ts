@@ -7,6 +7,7 @@ import {
   saveManualSubtitle,
   searchRemoteSubtitles,
   toPublicInfo,
+  updateSubtitleOffset,
 } from '@/lib/subtitleStore';
 import { checkRateLimit, extractClientIp, requireAdminOrSecret } from '@/lib/serverAuth';
 
@@ -219,6 +220,27 @@ export async function POST(req: NextRequest) {
           missingTitles,
           subtitles: listAllSubtitleRecords(),
           message: `Căutare finalizată: ${downloaded} găsite acum, ${existing} deja existente, ${notFound} de adăugat manual.`,
+        },
+        { status: 200 }
+      );
+    }
+
+    if (action === 'set_offset') {
+      const slug = typeof body.slug === 'string' ? body.slug.trim() : '';
+      const offsetSec = Number(body.offsetSec);
+      if (!slug || !Number.isFinite(offsetSec)) {
+        return NextResponse.json({ error: 'Parametri invalizi pentru decalaj.' }, { status: 400 });
+      }
+      const rec = updateSubtitleOffset(slug, offsetSec);
+      const pub = toPublicInfo(rec);
+      return NextResponse.json(
+        {
+          ok: true,
+          subtitle: pub,
+          message:
+            pub.offsetSec === 0
+              ? 'Decalajul subtitrării a fost resetat la 0s.'
+              : `Decalajul permanent (${pub.offsetSec > 0 ? `+${pub.offsetSec}s` : `${pub.offsetSec}s`}) a fost salvat.`,
         },
         { status: 200 }
       );

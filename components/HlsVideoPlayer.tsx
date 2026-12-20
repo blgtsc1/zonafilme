@@ -146,11 +146,55 @@ export function HlsVideoPlayer({
   const [externalCues, setExternalCues] = useState<VttCue[]>([]);
   const [externalSubtitleEnabled, setExternalSubtitleEnabled] = useState<boolean>(true);
   const [subtitleOffsetSec, setSubtitleOffsetSec] = useState<number>(0);
-  const [subtitleSize, setSubtitleSize] = useState<'sm' | 'md' | 'lg'>('md');
+  const [subtitleOsdText, setSubtitleOsdText] = useState<string>('');
+  const [preciseSubTime, setPreciseSubTime] = useState<number>(0);
+  const [subtitleSize, setSubtitleSize] = useState<'sm' | 'md' | 'lg' | 'xl'>(() => {
+    if (typeof window === 'undefined') return 'md';
+    try {
+      const saved = window.localStorage.getItem('zf_sub_size_v1');
+      if (saved === 'sm' || saved === 'md' || saved === 'lg' || saved === 'xl') return saved;
+    } catch {
+      // ignore
+    }
+    return 'md';
+  });
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [openMenu, setOpenMenu] = useState<'none' | 'settings' | 'subtitles'>('none');
+  const osdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const externalSubUrl = externalSubtitle?.url || '';
+
+  const showSubtitleOsd = useCallback((text: string) => {
+    setSubtitleOsdText(text);
+    if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+    osdTimerRef.current = setTimeout(() => {
+      setSubtitleOsdText('');
+    }, 1800);
+  }, []);
+
+  const adjustSubtitleOffset = useCallback(
+    (delta: number, reset = false) => {
+      setSubtitleOffsetSec((prev) => {
+        const next = reset ? 0 : Math.max(-600, Math.min(600, Math.round((prev + delta) * 10) / 10));
+        showSubtitleOsd(
+          next === 0
+            ? 'Sincronizare subtitrare: 0.0s'
+            : `Sincronizare subtitrare: ${next > 0 ? `+${next.toFixed(1)}s` : `${next.toFixed(1)}s`}`
+        );
+        return next;
+      });
+    },
+    [showSubtitleOsd]
+  );
+
+  const handleSubtitleSizeChange = useCallback((nextSize: 'sm' | 'md' | 'lg' | 'xl') => {
+    setSubtitleSize(nextSize);
+    try {
+      window.localStorage.setItem('zf_sub_size_v1', nextSize);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     if (!externalSubUrl) return;
@@ -433,6 +477,9 @@ export function HlsVideoPlayer({
       if (hideControlsTimerRef.current) {
         clearTimeout(hideControlsTimerRef.current);
       }
+      if (osdTimerRef.current) {
+        clearTimeout(osdTimerRef.current);
+      }
     };
   }, []);
 
@@ -532,9 +579,31 @@ export function HlsVideoPlayer({
   const hasExternalSubtitle = Boolean(externalSubtitle && activeExternalCues.length > 0);
   const isExternalSubActive = hasExternalSubtitle && externalSubtitleEnabled && activeSubtitle === -1;
 
+  // High-precision 60fps subtitle clock while playing so cues match speech with zero timeupdate lag
+  useEffect(() => {
+    if (!isPlaying || !isExternalSubActive) return;
+    let rafId = 0;
+    const tick = () => {
+      const video = videoRef.current;
+      if (video) {
+        setPreciseSubTime(video.currentTime || 0);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, isExternalSubActive]);
+
+  const effectiveVideoTime = isPlaying && isExternalSubActive ? preciseSubTime : currentTime;
+
   const activeCueText = (() => {
     if (!isExternalSubActive) return '';
-    const t = currentTime + subtitleOffsetSec;
+    // Sign convention matches server permanent offset:
+    //   +offsetSec -> subtitle appears LATER (subtract from video time when querying cue timestamps)
+    //   -offsetSec -> subtitle appears EARLIER (add to video time when querying cue timestamps)
+    const t = effectiveVideoTime - subtitleOffsetSec;
     const matches: string[] = [];
     for (const cue of activeExternalCues) {
       if (t >= cue.start && t <= cue.end) {
@@ -546,12 +615,21 @@ export function HlsVideoPlayer({
     return matches.join('\n');
   })();
 
-  const subtitleTextSizeClass =
-    subtitleSize === 'sm'
-      ? 'text-xs sm:text-sm'
+  const subtitleTextSizeClass = isFullscreen
+    ? subtitleSize === 'sm'
+      ? 'text-xl sm:text-2xl'
       : subtitleSize === 'lg'
-        ? 'text-lg sm:text-2xl'
-        : 'text-sm sm:text-lg';
+        ? 'text-4xl sm:text-5xl'
+        : subtitleSize === 'xl'
+          ? 'text-5xl sm:text-6xl'
+          : 'text-3xl sm:text-4xl'
+    : subtitleSize === 'sm'
+      ? 'text-base sm:text-lg'
+      : subtitleSize === 'lg'
+        ? 'text-2xl sm:text-3xl md:text-[34px]'
+        : subtitleSize === 'xl'
+          ? 'text-3xl sm:text-4xl md:text-[42px]'
+          : 'text-xl sm:text-2xl md:text-[28px]';
 
   const handleSpeedChange = (rate: number) => {
     setPlaybackRate(rate);
@@ -589,6 +667,18 @@ export function HlsVideoPlayer({
     } else if (e.key.toLowerCase() === 'f') {
       e.preventDefault();
       toggleFullscreen();
+    } else if (e.key === '[') {
+      e.preventDefault();
+      adjustSubtitleOffset(e.shiftKey ? -5 : -0.5);
+    } else if (e.key === ']') {
+      e.preventDefault();
+      adjustSubtitleOffset(e.shiftKey ? 5 : 0.5);
+    } else if (e.key.toLowerCase() === 'c' && hasExternalSubtitle) {
+      e.preventDefault();
+      setExternalSubtitleEnabled((prev) => {
+        showSubtitleOsd(prev ? 'Subtitrare: Oprită' : 'Subtitrare: Pornită');
+        return !prev;
+      });
     }
   };
 
@@ -620,16 +710,23 @@ export function HlsVideoPlayer({
         className="w-full h-full object-contain bg-black cursor-pointer"
       />
 
+      {/* Temporary Subtitle Sync / Toggle OSD Badge */}
+      {subtitleOsdText && !errorMessage && (
+        <div className="absolute top-4 right-4 z-20 pointer-events-none px-3.5 py-1.5 rounded-lg bg-black/80 border border-white/15 text-xs sm:text-sm font-mono font-semibold text-white shadow-xl">
+          {subtitleOsdText}
+        </div>
+      )}
+
       {/* Custom External Subtitle Overlay */}
       {activeCueText && !errorMessage && (
         <div
           aria-live="off"
-          className={`absolute inset-x-4 z-15 flex justify-center pointer-events-none transition-all duration-200 ${
-            showControls || !isPlaying ? 'bottom-20 sm:bottom-24' : 'bottom-5 sm:bottom-8'
+          className={`absolute inset-x-4 sm:inset-x-8 z-15 flex justify-center pointer-events-none transition-all duration-200 ${
+            showControls || !isPlaying ? 'bottom-20 sm:bottom-24' : 'bottom-6 sm:bottom-10'
           }`}
         >
           <span
-            className={`max-w-[90%] px-3.5 py-1.5 rounded-lg bg-black/80 text-white font-medium text-center leading-snug whitespace-pre-line shadow-[0_2px_10px_rgba(0,0,0,0.85)] ${subtitleTextSizeClass}`}
+            className={`max-w-[92%] px-4 py-2 rounded-lg bg-black/75 text-white font-semibold tracking-wide text-center leading-snug whitespace-pre-line [text-shadow:0_2px_4px_rgba(0,0,0,0.95)] ${subtitleTextSizeClass}`}
           >
             {activeCueText}
           </span>
@@ -806,7 +903,7 @@ export function HlsVideoPlayer({
                   </button>
 
                   {openMenu === 'subtitles' && (
-                    <div className="absolute bottom-11 right-0 w-56 bg-[#111318]/95 border border-white/[0.1] rounded-lg p-2 shadow-2xl space-y-2">
+                    <div className="absolute bottom-11 right-0 w-64 bg-[#111318]/95 border border-white/[0.1] rounded-lg p-2.5 shadow-2xl space-y-2.5">
                       <div className="space-y-0.5">
                         <p className="px-2 py-0.5 text-[11px] font-medium text-zinc-500">
                           Subtitrări
@@ -853,56 +950,106 @@ export function HlsVideoPlayer({
 
                       {isExternalSubActive && (
                         <>
-                          <div className="border-t border-white/[0.08] pt-2 space-y-1">
-                            <div className="flex items-center justify-between px-2">
-                              <span className="text-[11px] text-zinc-500">Sincronizare</span>
-                              <span className="text-[11px] font-mono text-zinc-300">
-                                {subtitleOffsetSec > 0 ? `+${subtitleOffsetSec.toFixed(1)}s` : `${subtitleOffsetSec.toFixed(1)}s`}
+                          <div className="border-t border-white/[0.08] pt-2 space-y-1.5">
+                            <div className="flex items-center justify-between px-1">
+                              <span className="text-[11px] text-zinc-400">Sincronizare</span>
+                              <span className="text-[11px] font-mono font-semibold text-zinc-200">
+                                {subtitleOffsetSec > 0
+                                  ? `+${subtitleOffsetSec.toFixed(1)}s`
+                                  : `${subtitleOffsetSec.toFixed(1)}s`}
                               </span>
                             </div>
-                            <div className="grid grid-cols-3 gap-1 px-1">
+                            <div className="grid grid-cols-5 gap-1">
                               <button
                                 type="button"
-                                onClick={() => setSubtitleOffsetSec((o) => Math.round((o - 0.5) * 10) / 10)}
-                                className="py-1 text-[11px] font-mono text-zinc-300 bg-white/[0.05] hover:bg-white/[0.1] rounded cursor-pointer"
+                                onClick={() => adjustSubtitleOffset(-1)}
+                                className="py-1 text-[11px] font-mono text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] rounded cursor-pointer"
                               >
-                                -0.5s
+                                -1s
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setSubtitleOffsetSec(0)}
-                                className="py-1 text-[11px] font-mono text-zinc-300 bg-white/[0.05] hover:bg-white/[0.1] rounded cursor-pointer"
+                                onClick={() => adjustSubtitleOffset(-0.5)}
+                                className="py-1 text-[11px] font-mono text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] rounded cursor-pointer"
+                              >
+                                -0.5
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => adjustSubtitleOffset(0, true)}
+                                className="py-1 text-[11px] font-mono text-rose-300 bg-rose-500/15 hover:bg-rose-500/25 rounded cursor-pointer"
                               >
                                 0s
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setSubtitleOffsetSec((o) => Math.round((o + 0.5) * 10) / 10)}
-                                className="py-1 text-[11px] font-mono text-zinc-300 bg-white/[0.05] hover:bg-white/[0.1] rounded cursor-pointer"
+                                onClick={() => adjustSubtitleOffset(0.5)}
+                                className="py-1 text-[11px] font-mono text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] rounded cursor-pointer"
                               >
-                                +0.5s
+                                +0.5
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => adjustSubtitleOffset(1)}
+                                className="py-1 text-[11px] font-mono text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] rounded cursor-pointer"
+                              >
+                                +1s
                               </button>
                             </div>
+                            <div className="grid grid-cols-4 gap-1">
+                              <button
+                                type="button"
+                                onClick={() => adjustSubtitleOffset(-10)}
+                                className="py-1 text-[11px] font-mono text-zinc-300 bg-white/[0.04] hover:bg-white/[0.1] rounded cursor-pointer"
+                              >
+                                -10s
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => adjustSubtitleOffset(-5)}
+                                className="py-1 text-[11px] font-mono text-zinc-300 bg-white/[0.04] hover:bg-white/[0.1] rounded cursor-pointer"
+                              >
+                                -5s
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => adjustSubtitleOffset(5)}
+                                className="py-1 text-[11px] font-mono text-zinc-300 bg-white/[0.04] hover:bg-white/[0.1] rounded cursor-pointer"
+                              >
+                                +5s
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => adjustSubtitleOffset(10)}
+                                className="py-1 text-[11px] font-mono text-zinc-300 bg-white/[0.04] hover:bg-white/[0.1] rounded cursor-pointer"
+                              >
+                                +10s
+                              </button>
+                            </div>
+                            <p className="px-1 text-[10px] text-zinc-500">
+                              - mai devreme · + mai târziu (taste [ / ])
+                            </p>
                           </div>
 
                           <div className="border-t border-white/[0.08] pt-2 space-y-1">
-                            <p className="px-2 text-[11px] text-zinc-500">Mărime text</p>
-                            <div className="grid grid-cols-3 gap-1 px-1">
+                            <p className="px-1 text-[11px] text-zinc-400">Mărime text</p>
+                            <div className="grid grid-cols-4 gap-1">
                               {(
                                 [
                                   ['sm', 'Mic'],
                                   ['md', 'Normal'],
                                   ['lg', 'Mare'],
+                                  ['xl', 'XL'],
                                 ] as const
                               ).map(([sz, lbl]) => (
                                 <button
                                   key={sz}
                                   type="button"
-                                  onClick={() => setSubtitleSize(sz)}
+                                  onClick={() => handleSubtitleSizeChange(sz)}
                                   className={`py-1 text-[11px] rounded cursor-pointer ${
                                     subtitleSize === sz
-                                      ? 'bg-rose-600 text-white'
-                                      : 'text-zinc-300 bg-white/[0.05] hover:bg-white/[0.1]'
+                                      ? 'bg-rose-600 text-white font-medium'
+                                      : 'text-zinc-300 bg-white/[0.06] hover:bg-white/[0.12]'
                                   }`}
                                 >
                                   {lbl}
