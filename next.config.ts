@@ -38,12 +38,14 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
-    return [
-      {
-        source: '/:key([a-zA-Z0-9-]{16,128}).txt',
-        destination: '/api/indexnow-key?key=:key',
-      },
-    ];
+    return {
+      fallback: [
+        {
+          source: '/:key.txt',
+          destination: '/api/indexnow-key?key=:key',
+        },
+      ],
+    };
   },
   webpack: (config, { dev }) => {
     if (dev && process.env.DISABLE_HMR === 'true') {
