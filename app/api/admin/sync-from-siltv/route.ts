@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { listCustomCategories } from '@/lib/categoryStore';
 import { generateSlug, isValidHttpUrl, MOVIE_CONSTRAINTS, MOVIE_GENRES } from '@/lib/movieTypes';
 import { checkRateLimit, extractClientIp, requireAdminOrSecret } from '@/lib/serverAuth';
 import { fetchPublicCatalogServer } from '@/lib/serverCatalog';
@@ -125,6 +126,9 @@ function parseRating(raw: string | number | undefined): number {
 function mapGenres(genreText?: string, genresArray?: string[], group?: string): string[] {
   const result = new Set<string>();
   const rawTokens: string[] = [];
+  const customLookup = new Map<string, string>(
+    listCustomCategories().map((c) => [normalizeAscii(c), c])
+  );
 
   if (Array.isArray(genresArray)) {
     for (const g of genresArray) rawTokens.push(String(g || ''));
@@ -155,7 +159,7 @@ function mapGenres(genreText?: string, genresArray?: string[], group?: string): 
     const clean = token.trim();
     if (!clean) continue;
     const norm = normalizeAscii(clean);
-    const exact = GENRE_LOOKUP.get(norm) || GENRE_ALIASES[norm];
+    const exact = customLookup.get(norm) || GENRE_LOOKUP.get(norm) || GENRE_ALIASES[norm];
     if (exact) {
       result.add(exact);
       continue;
@@ -164,7 +168,7 @@ function mapGenres(genreText?: string, genresArray?: string[], group?: string): 
     // while ignoring stray movie titles or invalid tags
     for (const word of norm.split(/[\s-]+/)) {
       if (!word) continue;
-      const wordMatch = GENRE_LOOKUP.get(word) || GENRE_ALIASES[word];
+      const wordMatch = customLookup.get(word) || GENRE_LOOKUP.get(word) || GENRE_ALIASES[word];
       if (wordMatch) result.add(wordMatch);
     }
   }

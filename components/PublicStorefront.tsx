@@ -29,17 +29,15 @@ function normalizeGenreText(value: string): string {
     .trim();
 }
 
-const CANONICAL_GENRE_MATCHERS = MOVIE_GENRES.map((genre) => ({
-  genre,
-  norm: normalizeGenreText(genre),
-}));
-
-function extractCanonicalGenres(rawGenres: string[]): string[] {
+function extractCanonicalGenres(
+  rawGenres: string[],
+  allowedMatchers: Array<{ genre: string; norm: string }>
+): string[] {
   const matched = new Set<string>();
   for (const raw of rawGenres) {
     const norm = normalizeGenreText(raw);
     if (!norm) continue;
-    for (const item of CANONICAL_GENRE_MATCHERS) {
+    for (const item of allowedMatchers) {
       if (
         norm === item.norm ||
         norm.split(/[\s,/|·•-]+/).includes(item.norm)
@@ -59,6 +57,7 @@ type SortMode = 'recent' | 'year' | 'rating' | 'title';
 
 function PublicStorefrontInner() {
   const [movies, setMovies] = useState<Movie[]>([]);
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,16 +98,40 @@ function PublicStorefrontInner() {
         if (active) setLoading(false);
       });
 
+    fetch('/api/categories', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { custom?: string[] } | null) => {
+        if (active && Array.isArray(data?.custom)) {
+          setCustomCategories(data.custom);
+        }
+      })
+      .catch(() => {
+        // Fallback to built-in MOVIE_GENRES
+      });
+
     return () => {
       active = false;
     };
   }, []);
 
-  // Build category list strictly from populated canonical genres (no empty tabs, garbage tags, or scrollbar)
+  const allowedGenreMatchers = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ genre: string; norm: string }> = [];
+    for (const g of [...MOVIE_GENRES, ...customCategories]) {
+      const norm = normalizeGenreText(g);
+      if (norm && !seen.has(norm)) {
+        seen.add(norm);
+        list.push({ genre: g, norm });
+      }
+    }
+    return list;
+  }, [customCategories]);
+
+  // Build category list strictly from populated allowed genres (standard + admin custom categories)
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
     for (const movie of movies) {
-      for (const genre of extractCanonicalGenres(movie.genres)) {
+      for (const genre of extractCanonicalGenres(movie.genres, allowedGenreMatchers)) {
         counts.set(genre, (counts.get(genre) || 0) + 1);
       }
     }
@@ -118,7 +141,7 @@ function PublicStorefrontInner() {
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ro'));
 
     return [{ name: 'Toate', count: movies.length }, ...populated];
-  }, [movies]);
+  }, [allowedGenreMatchers, movies]);
 
   // Rotating spotlight bar state
   const [heroIndex, setHeroIndex] = useState(0);
@@ -158,7 +181,7 @@ function PublicStorefrontInner() {
     const list = movies.filter((movie) => {
       if (
         activeCategory !== 'Toate' &&
-        !extractCanonicalGenres(movie.genres).includes(activeCategory)
+        !extractCanonicalGenres(movie.genres, allowedGenreMatchers).includes(activeCategory)
       ) {
         return false;
       }
@@ -180,7 +203,7 @@ function PublicStorefrontInner() {
       sorted.sort((a, b) => a.title.localeCompare(b.title, 'ro'));
     }
     return sorted;
-  }, [movies, activeCategory, searchQuery, sortBy]);
+  }, [movies, activeCategory, allowedGenreMatchers, searchQuery, sortBy]);
 
   const openMovie = (movie: Movie, tab: 'watch' | 'trailer' = 'watch') => {
     setInitialDetailTab(tab);

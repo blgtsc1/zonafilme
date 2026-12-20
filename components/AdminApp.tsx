@@ -13,6 +13,7 @@ import {
   LogOut,
   Menu,
   Plus,
+  Tags,
   X,
 } from 'lucide-react';
 import { auth } from '@/lib/firebase';
@@ -28,6 +29,7 @@ import type { Movie, MovieFormData } from '@/lib/movieTypes';
 import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
 import { AccessDeniedScreen } from './AccessDeniedScreen';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
+import { AdminCategoriesPanel } from './AdminCategoriesPanel';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LoginScreen } from './LoginScreen';
@@ -36,7 +38,7 @@ import { MovieForm, type MovieSubmitSubtitleOptions } from './MovieForm';
 import { readFileAsBase64, SubtitleManagerModal } from './SubtitleManagerModal';
 import { ToastNotification, type ToastMessage } from './ToastNotification';
 
-type ActiveView = 'dashboard' | 'analytics' | 'create' | 'edit';
+type ActiveView = 'dashboard' | 'categories' | 'analytics' | 'create' | 'edit';
 type AdminStatus = 'idle' | 'checking' | 'authorized' | 'denied';
 
 function extractFriendlyError(err: unknown, fallback: string): string {
@@ -71,6 +73,7 @@ function AdminAppInner() {
   // Movies data & mutation states
   const [movies, setMovies] = useState<Movie[]>([]);
   const [subtitlesMap, setSubtitlesMap] = useState<Record<string, SubtitlePublicInfo>>({});
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [subtitleMovie, setSubtitleMovie] = useState<Movie | null>(null);
   const [moviesLoading, setMoviesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -107,6 +110,95 @@ function AdminAppInner() {
       // Non-fatal
     }
   }, []);
+
+  const loadCustomCategories = useCallback(async (firebaseUser?: User | null) => {
+    const activeUser = firebaseUser ?? auth.currentUser;
+    if (!activeUser) return;
+    try {
+      const token = await activeUser.getIdToken();
+      const res = await fetch('/api/admin/categories', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { custom?: string[] };
+        if (Array.isArray(data.custom)) setCustomCategories(data.custom);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  const handleAddCustomCategory = useCallback(
+    async (name: string): Promise<string | null> => {
+      const activeUser = auth.currentUser;
+      if (!activeUser) return null;
+      try {
+        const token = await activeUser.getIdToken();
+        const res = await fetch('/api/admin/categories', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action: 'add', name }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          name?: string;
+          custom?: string[];
+          message?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          showToast('error', data.error || 'Nu s-a putut adăuga categoria.');
+          return null;
+        }
+        if (Array.isArray(data.custom)) setCustomCategories(data.custom);
+        if (data.message) showToast('success', data.message);
+        return data.name || name.trim();
+      } catch {
+        showToast('error', 'Eroare la salvarea categoriei.');
+        return null;
+      }
+    },
+    [showToast]
+  );
+
+  const handleDeleteCustomCategory = useCallback(
+    async (name: string): Promise<boolean> => {
+      const activeUser = auth.currentUser;
+      if (!activeUser) return false;
+      try {
+        const token = await activeUser.getIdToken();
+        const res = await fetch('/api/admin/categories', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action: 'delete', name }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          custom?: string[];
+          message?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          showToast('error', data.error || 'Nu s-a putut șterge categoria.');
+          return false;
+        }
+        if (Array.isArray(data.custom)) setCustomCategories(data.custom);
+        if (data.message) showToast('success', data.message);
+        return true;
+      } catch {
+        showToast('error', 'Eroare la ștergerea categoriei.');
+        return false;
+      }
+    },
+    [showToast]
+  );
 
   const loadMovies = useCallback(async () => {
     setMoviesLoading(true);
@@ -161,6 +253,7 @@ function AdminAppInner() {
                 // Non-fatal
               });
             void loadSubtitlesMap(firebaseUser);
+            void loadCustomCategories(firebaseUser);
             setMoviesLoading(true);
             fetchAllMovies()
               .then((list) => {
@@ -190,7 +283,7 @@ function AdminAppInner() {
       active = false;
       unsubscribe();
     };
-  }, [loadSubtitlesMap, showToast]);
+  }, [loadCustomCategories, loadSubtitlesMap, showToast]);
 
   const handleSignOut = async () => {
     try {
@@ -210,6 +303,13 @@ function AdminAppInner() {
 
   const openAnalytics = () => {
     setView('analytics');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openCategories = () => {
+    setView('categories');
     setEditingMovie(null);
     setFormServerError(null);
     setMobileMenuOpen(false);
@@ -358,11 +458,13 @@ function AdminAppInner() {
   const breadcrumbLabel =
     view === 'dashboard'
       ? 'Catalog filme'
-      : view === 'analytics'
-        ? 'Statistici utilizatori'
-        : view === 'create'
-          ? 'Adaugă film'
-          : 'Editează film';
+      : view === 'categories'
+        ? 'Categorii & Genuri'
+        : view === 'analytics'
+          ? 'Statistici utilizatori'
+          : view === 'create'
+            ? 'Adaugă film'
+            : 'Editează film';
 
   return (
     <div className="min-h-screen bg-[#0A0B0E] text-zinc-100 flex">
@@ -412,6 +514,19 @@ function AdminAppInner() {
             >
               <LayoutList className="w-4 h-4 shrink-0" />
               Catalog filme
+            </button>
+
+            <button
+              type="button"
+              onClick={openCategories}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'categories'
+                  ? 'bg-white/[0.06] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <Tags className="w-4 h-4 shrink-0" />
+              Categorii & Genuri
             </button>
 
             <button
@@ -498,7 +613,7 @@ function AdminAppInner() {
           </div>
 
           <div className="shrink-0">
-            {view === 'dashboard' || view === 'analytics' ? (
+            {view === 'dashboard' || view === 'analytics' || view === 'categories' ? (
               <button
                 type="button"
                 onClick={openCreateForm}
@@ -535,6 +650,13 @@ function AdminAppInner() {
               onToggleStatus={handleToggleStatus}
               onRequestDelete={setMovieToDelete}
             />
+          ) : view === 'categories' ? (
+            <AdminCategoriesPanel
+              movies={movies}
+              customCategories={customCategories}
+              onAddCategory={handleAddCustomCategory}
+              onDeleteCategory={handleDeleteCustomCategory}
+            />
           ) : view === 'analytics' ? (
             <AdminAnalyticsPanel onNotify={showToast} />
           ) : (
@@ -546,9 +668,11 @@ function AdminAppInner() {
                   ? subtitlesMap[editingMovie.slug.toLowerCase()] ?? null
                   : null
               }
+              customCategories={customCategories}
               saving={saving}
               serverError={formServerError}
               onCancel={openDashboard}
+              onAddCustomCategory={handleAddCustomCategory}
               onOpenSubtitleManager={setSubtitleMovie}
               onSubmit={handleSaveMovie}
             />

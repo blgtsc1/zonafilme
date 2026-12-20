@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Loader2,
+  Plus,
   Save,
   Subtitles,
   Upload,
@@ -34,9 +35,11 @@ export interface MovieSubmitSubtitleOptions {
 interface MovieFormProps {
   initialMovie?: Movie | null;
   currentSubtitle?: SubtitlePublicInfo | null;
+  customCategories: string[];
   saving: boolean;
   serverError: string | null;
   onCancel: () => void;
+  onAddCustomCategory: (name: string) => Promise<string | null>;
   onOpenSubtitleManager?: (movie: Movie) => void;
   onSubmit: (data: MovieFormData, subtitleOptions: MovieSubmitSubtitleOptions) => Promise<void>;
 }
@@ -44,9 +47,11 @@ interface MovieFormProps {
 export function MovieForm({
   initialMovie,
   currentSubtitle,
+  customCategories,
   saving,
   serverError,
   onCancel,
+  onAddCustomCategory,
   onOpenSubtitleManager,
   onSubmit,
 }: MovieFormProps) {
@@ -57,17 +62,41 @@ export function MovieForm({
   );
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [manualSubtitleFile, setManualSubtitleFile] = useState<File | null>(null);
+  const [newCategoryInput, setNewCategoryInput] = useState('');
+  const [addingCategory, setAddingCategory] = useState(false);
 
   const computedSlug = useMemo(() => generateSlug(form.title), [form.title]);
 
-  // Combine standard genres with any extra genre imported from TMDB so all selected items are visible
+  // Combine standard genres + admin custom categories + any genres already attached to this movie
   const availableGenres = useMemo(() => {
     const set = new Set<string>(MOVIE_GENRES);
+    for (const c of customCategories) {
+      if (c.trim()) set.add(c.trim());
+    }
     for (const g of form.genres) {
       if (g.trim()) set.add(g.trim());
     }
     return Array.from(set);
-  }, [form.genres]);
+  }, [customCategories, form.genres]);
+
+  const handleQuickAddCategory = async () => {
+    const clean = newCategoryInput.trim();
+    if (clean.length < 2) return;
+    setAddingCategory(true);
+    try {
+      const savedName = await onAddCustomCategory(clean);
+      if (savedName) {
+        setNewCategoryInput('');
+        setForm((prev) => {
+          if (prev.genres.includes(savedName)) return prev;
+          if (prev.genres.length >= MOVIE_CONSTRAINTS.GENRES_MAX) return prev;
+          return { ...prev, genres: [...prev.genres, savedName] };
+        });
+      }
+    } finally {
+      setAddingCategory(false);
+    }
+  };
 
   const updateField = <K extends keyof MovieFormData>(key: K, value: MovieFormData[K]) => {
     setForm((prev) => {
@@ -308,6 +337,37 @@ export function MovieForm({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Inline quick-add custom category / genre */}
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="text"
+                maxLength={40}
+                value={newCategoryInput}
+                onChange={(e) => setNewCategoryInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleQuickAddCategory();
+                  }
+                }}
+                placeholder="Adaugă categorie / gen nou (ex: Desene, Crăciun)..."
+                className="flex-1 h-9 px-3 bg-[#171A21] border border-white/[0.08] rounded-lg text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/60"
+              />
+              <button
+                type="button"
+                disabled={addingCategory || newCategoryInput.trim().length < 2}
+                onClick={() => void handleQuickAddCategory()}
+                className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-zinc-100 bg-[#20242E] hover:bg-rose-600 border border-white/[0.1] hover:border-rose-500 rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {addingCategory ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5" />
+                )}
+                Adaugă gen
+              </button>
             </div>
             {errors.genres && <p className="text-xs text-rose-400">{errors.genres}</p>}
           </div>
