@@ -12,20 +12,27 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Star,
+  Subtitles,
   Trash2,
   X,
 } from 'lucide-react';
 import type { Movie, MovieStatus } from '@/lib/movieTypes';
+import type { SubtitlePublicInfo } from '@/lib/subtitleStore';
 import { PosterThumbnail } from './PosterThumbnail';
 
 type StatusFilter = 'toate' | MovieStatus;
 
 interface MovieDashboardProps {
   movies: Movie[];
+  subtitlesMap: Record<string, SubtitlePublicInfo>;
+  bulkSearchingSubtitles: boolean;
   loading: boolean;
   togglingId: string | null;
   onRefresh: () => void;
+  onBulkSearchSubtitles: () => void;
+  onManageSubtitle: (movie: Movie) => void;
   onAddNew: () => void;
   onEdit: (movie: Movie) => void;
   onToggleStatus: (movie: Movie) => void;
@@ -34,9 +41,13 @@ interface MovieDashboardProps {
 
 export function MovieDashboard({
   movies,
+  subtitlesMap,
+  bulkSearchingSubtitles,
   loading,
   togglingId,
   onRefresh,
+  onBulkSearchSubtitles,
+  onManageSubtitle,
   onAddNew,
   onEdit,
   onToggleStatus,
@@ -153,6 +164,23 @@ export function MovieDashboard({
 
           <button
             type="button"
+            onClick={onBulkSearchSubtitles}
+            disabled={loading || bulkSearchingSubtitles || movies.length === 0}
+            title="Caută automat subtitrări în română pentru toate filmele care nu au subtitrare"
+            className="h-10 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            {bulkSearchingSubtitles ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+            )}
+            <span>
+              {bulkSearchingSubtitles ? 'Se caută subtitrări...' : 'Caută subtitrări lipsă'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={onRefresh}
             disabled={loading}
             title="Reîncarcă lista de filme"
@@ -238,13 +266,14 @@ export function MovieDashboard({
                     Durată / Rating
                   </th>
                   <th className="py-3 px-3 w-32">Status</th>
-                  <th className="py-3 pl-3 pr-5 text-right w-64">Acțiuni</th>
+                  <th className="py-3 pl-3 pr-5 text-right w-80">Acțiuni</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06] text-sm">
                 {filteredMovies.map((movie) => {
                   const isPublished = movie.status === 'publicat';
                   const isToggling = togglingId === movie.id;
+                  const subInfo = subtitlesMap[movie.slug.toLowerCase()] || null;
 
                   return (
                     <tr
@@ -291,21 +320,52 @@ export function MovieDashboard({
                       </td>
 
                       <td className="py-3.5 px-3 whitespace-nowrap">
-                        {isPublished ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                            Publicat
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-400">
-                            <Clock className="w-3.5 h-3.5 shrink-0" />
-                            Ciornă
-                          </span>
-                        )}
+                        <div className="space-y-1">
+                          {isPublished ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              Publicat
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-400">
+                              <Clock className="w-3.5 h-3.5 shrink-0" />
+                              Ciornă
+                            </span>
+                          )}
+                          <div>
+                            {subInfo ? (
+                              <span
+                                title={subInfo.releaseName}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-medium text-emerald-300"
+                              >
+                                <Subtitles className="w-2.5 h-2.5" />
+                                SUB {subInfo.language.toUpperCase()} ({subInfo.source === 'manual' ? 'Manual' : 'Auto'})
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.04] text-[10px] text-zinc-500">
+                                Fără sub
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </td>
 
                       <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onManageSubtitle(movie)}
+                            title="Caută automat sau încarcă manual subtitrare (.srt / .vtt)"
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              subInfo
+                                ? 'text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/25'
+                                : 'text-zinc-200 bg-[#171A21] hover:bg-[#20242E] border-white/[0.08]'
+                            }`}
+                          >
+                            <Subtitles className="w-3.5 h-3.5" />
+                            Subtitrare
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => onEdit(movie)}

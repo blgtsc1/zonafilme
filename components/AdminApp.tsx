@@ -25,13 +25,15 @@ import {
   updateMovie,
 } from '@/lib/movieService';
 import type { Movie, MovieFormData } from '@/lib/movieTypes';
+import type { SubtitlePublicInfo } from '@/lib/subtitleStore';
 import { AccessDeniedScreen } from './AccessDeniedScreen';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LoginScreen } from './LoginScreen';
 import { MovieDashboard } from './MovieDashboard';
-import { MovieForm } from './MovieForm';
+import { MovieForm, type MovieSubmitSubtitleOptions } from './MovieForm';
+import { readFileAsBase64, SubtitleManagerModal } from './SubtitleManagerModal';
 import { ToastNotification, type ToastMessage } from './ToastNotification';
 
 type ActiveView = 'dashboard' | 'analytics' | 'create' | 'edit';
@@ -68,6 +70,9 @@ function AdminAppInner() {
 
   // Movies data & mutation states
   const [movies, setMovies] = useState<Movie[]>([]);
+  const [subtitlesMap, setSubtitlesMap] = useState<Record<string, SubtitlePublicInfo>>({});
+  const [subtitleMovie, setSubtitleMovie] = useState<Movie | null>(null);
+  const [bulkSearchingSubtitles, setBulkSearchingSubtitles] = useState(false);
   const [moviesLoading, setMoviesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formServerError, setFormServerError] = useState<string | null>(null);
@@ -86,17 +91,36 @@ function AdminAppInner() {
     }, 4500);
   }, []);
 
+  const loadSubtitlesMap = useCallback(async (firebaseUser?: User | null) => {
+    const activeUser = firebaseUser ?? auth.currentUser;
+    if (!activeUser) return;
+    try {
+      const token = await activeUser.getIdToken();
+      const res = await fetch('/api/admin/subtitles', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { subtitles?: Record<string, SubtitlePublicInfo> };
+        if (data.subtitles) setSubtitlesMap(data.subtitles);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
   const loadMovies = useCallback(async () => {
     setMoviesLoading(true);
     try {
       const list = await fetchAllMovies();
       setMovies(list);
+      void loadSubtitlesMap();
     } catch (err) {
       showToast('error', extractFriendlyError(err, 'Nu s-a putut încărca lista de filme.'));
     } finally {
       setMoviesLoading(false);
     }
-  }, [showToast]);
+  }, [loadSubtitlesMap, showToast]);
 
   // Auth listener + admin authorization + initial catalog fetch
   useEffect(() => {
@@ -137,6 +161,7 @@ function AdminAppInner() {
               .catch(() => {
                 // Non-fatal
               });
+            void loadSubtitlesMap(firebaseUser);
             setMoviesLoading(true);
             fetchAllMovies()
               .then((list) => {
@@ -166,7 +191,7 @@ function AdminAppInner() {
       active = false;
       unsubscribe();
     };
-  }, [showToast]);
+  }, [loadSubtitlesMap, showToast]);
 
   const handleSignOut = async () => {
     try {
@@ -205,19 +230,138 @@ function AdminAppInner() {
     setMobileMenuOpen(false);
   };
 
-  const handleSaveMovie = async (data: MovieFormData) => {
+  const handleSubtitleUpdated = useCallback((slug: string, sub: SubtitlePublicInfo | null) => {
+    const key = slug.trim().toLowerCase();
+    setSubtitlesMap((prev) => {
+      const next = { ...prev };
+      if (sub) next[key] = sub;
+      else delete next[key];
+      return next;
+    });
+  }, []);
+
+  const handleBulkSearchSubtitles = async () => {
+    if (!user || movies.length === 0) return;
+    setBulkSearchingSubtitles(true);
+    try {
+      const token = await user.getIdToken();
+      const missing = movies.filter((m) => !subtitlesMap[m.slug.toLowerCase()]);
+      if (missing.length === 0) {
+        showToast('success', 'Toate filmele din catalog au deja subtitrare atașată.');
+        return;
+      }
+      const res = await fetch('/api/admin/subtitles', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: 'bulk_auto',
+          movies: missing.map((m) => ({
+            slug: m.slug,
+            title: m.title,
+            year: m.year,
+            tmdbId: m.tmdbId,
+          })),
+        }),
+      });
+      const data = (await res.json()) as {
+        subtitles?: Record<string, SubtitlePublicInfo>;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'Căutarea automată a subtitrărilor a eșuat.');
+      }
+      if (data.subtitles) {
+        setSubtitlesMap(data.subtitles);
+      }
+      showToast('success', data.message || 'Căutarea automată a subtitrărilor s-a încheiat.');
+    } catch (err) {
+      showToast('error', extractFriendlyError(err, 'Eroare la căutarea subtitrărilor.'));
+    } finally {
+      setBulkSearchingSubtitles(false);
+    }
+  };
+
+  const handleSaveMovie = async (
+    data: MovieFormData,
+    subtitleOptions: MovieSubmitSubtitleOptions
+  ) => {
     if (!user) return;
     setSaving(true);
     setFormServerError(null);
 
     try {
+      let successMsg = '';
       if (view === 'edit' && editingMovie) {
         await updateMovie(editingMovie.id, data);
-        showToast('success', `Filmul „${data.title.trim()}” a fost actualizat.`);
+        successMsg = `Filmul „${data.title.trim()}” a fost actualizat.`;
       } else {
         await createMovie(data, user.uid);
-        showToast('success', `Filmul „${data.title.trim()}” a fost adăugat în catalog.`);
+        successMsg = `Filmul „${data.title.trim()}” a fost adăugat în catalog.`;
       }
+
+      // Apply manual subtitle upload OR automatic Romanian subtitle search
+      if (data.slug) {
+        try {
+          const token = await user.getIdToken();
+          if (subtitleOptions.manualSubtitleFile) {
+            const contentBase64 = await readFileAsBase64(subtitleOptions.manualSubtitleFile);
+            const upRes = await fetch('/api/admin/subtitles', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                action: 'upload',
+                slug: data.slug,
+                filename: subtitleOptions.manualSubtitleFile.name,
+                language: 'ro',
+                contentBase64,
+              }),
+            });
+            if (upRes.ok) {
+              const upData = (await upRes.json()) as { subtitle?: SubtitlePublicInfo };
+              if (upData.subtitle) handleSubtitleUpdated(data.slug, upData.subtitle);
+              successMsg += ' Subtitrarea manuală a fost atașată.';
+            }
+          } else if (subtitleOptions.autoSearchSubtitle) {
+            const autoRes = await fetch('/api/admin/subtitles', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                action: 'auto_fetch',
+                slug: data.slug,
+                title: data.title.trim(),
+                year: Number(data.year) || undefined,
+                tmdbId: data.tmdbId || undefined,
+              }),
+            });
+            if (autoRes.ok) {
+              const autoData = (await autoRes.json()) as {
+                status?: string;
+                subtitle?: SubtitlePublicInfo | null;
+              };
+              if (autoData.subtitle) {
+                handleSubtitleUpdated(data.slug, autoData.subtitle);
+                successMsg += ' Subtitrare RO găsită automat.';
+              } else {
+                successMsg += ' Nu s-a găsit subtitrare RO automat (poți încărca manual din listă).';
+              }
+            }
+          }
+        } catch {
+          // Movie already saved cleanly; subtitle can be added from Catalog anytime
+        }
+      }
+
+      showToast('success', successMsg);
       await loadMovies();
       openDashboard();
     } catch (err) {
@@ -457,9 +601,13 @@ function AdminAppInner() {
           {view === 'dashboard' ? (
             <MovieDashboard
               movies={movies}
+              subtitlesMap={subtitlesMap}
+              bulkSearchingSubtitles={bulkSearchingSubtitles}
               loading={moviesLoading}
               togglingId={togglingId}
               onRefresh={loadMovies}
+              onBulkSearchSubtitles={handleBulkSearchSubtitles}
+              onManageSubtitle={setSubtitleMovie}
               onAddNew={openCreateForm}
               onEdit={openEditForm}
               onToggleStatus={handleToggleStatus}
@@ -471,14 +619,32 @@ function AdminAppInner() {
             <MovieForm
               key={editingMovie ? `edit-${editingMovie.id}` : 'create-new'}
               initialMovie={view === 'edit' ? editingMovie : null}
+              currentSubtitle={
+                view === 'edit' && editingMovie
+                  ? subtitlesMap[editingMovie.slug.toLowerCase()] ?? null
+                  : null
+              }
               saving={saving}
               serverError={formServerError}
               onCancel={openDashboard}
+              onOpenSubtitleManager={setSubtitleMovie}
               onSubmit={handleSaveMovie}
             />
           )}
         </main>
       </div>
+
+      {/* Subtitle Manager Modal */}
+      {subtitleMovie && (
+        <SubtitleManagerModal
+          key={subtitleMovie.id}
+          movie={subtitleMovie}
+          currentSubtitle={subtitlesMap[subtitleMovie.slug.toLowerCase()] ?? null}
+          onClose={() => setSubtitleMovie(null)}
+          onSubtitleUpdated={handleSubtitleUpdated}
+          onNotify={showToast}
+        />
+      )}
 
       {/* Delete Confirmation Modal */}
       <DeleteConfirmModal

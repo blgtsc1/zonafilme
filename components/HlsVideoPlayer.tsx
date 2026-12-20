@@ -18,12 +18,67 @@ import {
   VolumeX,
 } from 'lucide-react';
 
+export interface ExternalSubtitleTrack {
+  url: string;
+  label: string;
+  language?: string;
+}
+
 interface HlsVideoPlayerProps {
   src: string;
   poster?: string;
   title: string;
   sourceType: 'hls' | 'video';
+  externalSubtitle?: ExternalSubtitleTrack | null;
   onPlaybackStart?: () => void;
+}
+
+interface VttCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function parseVttTimestamp(raw: string): number {
+  const clean = raw.trim().replace(',', '.');
+  const parts = clean.split(':');
+  if (parts.length === 3) {
+    return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+  }
+  if (parts.length === 2) {
+    return Number(parts[0]) * 60 + Number(parts[1]);
+  }
+  return Number(clean) || 0;
+}
+
+function parseVttCues(vttText: string): VttCue[] {
+  const lines = vttText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const cues: VttCue[] = [];
+  const tsRegex = /^(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})/;
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    const m = tsRegex.exec(line);
+    if (m) {
+      const start = parseVttTimestamp(m[1]);
+      const end = parseVttTimestamp(m[2]);
+      const textLines: string[] = [];
+      i += 1;
+      while (i < lines.length && lines[i].trim() !== '') {
+        const cleaned = lines[i].replace(/<[^>]+>/g, '').trim();
+        if (cleaned) textLines.push(cleaned);
+        i += 1;
+      }
+      if (textLines.length > 0 && Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+        cues.push({ start, end, text: textLines.join('\n') });
+      }
+      continue;
+    }
+    i += 1;
+  }
+  cues.sort((a, b) => a.start - b.start);
+  return cues;
 }
 
 interface QualityLevel {
@@ -54,6 +109,7 @@ export function HlsVideoPlayer({
   poster,
   title,
   sourceType,
+  externalSubtitle,
   onPlaybackStart,
 }: HlsVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -86,8 +142,35 @@ export function HlsVideoPlayer({
   const [activeQuality, setActiveQuality] = useState<number>(-1); // -1 = Auto
   const [subtitles, setSubtitles] = useState<SubtitleOption[]>([]);
   const [activeSubtitle, setActiveSubtitle] = useState<number>(-1); // -1 = Off
+  const [loadedSubUrl, setLoadedSubUrl] = useState<string>('');
+  const [externalCues, setExternalCues] = useState<VttCue[]>([]);
+  const [externalSubtitleEnabled, setExternalSubtitleEnabled] = useState<boolean>(true);
+  const [subtitleOffsetSec, setSubtitleOffsetSec] = useState<number>(0);
+  const [subtitleSize, setSubtitleSize] = useState<'sm' | 'md' | 'lg'>('md');
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [openMenu, setOpenMenu] = useState<'none' | 'settings' | 'subtitles'>('none');
+
+  const externalSubUrl = externalSubtitle?.url || '';
+
+  useEffect(() => {
+    if (!externalSubUrl) return;
+    let active = true;
+    fetch(externalSubUrl, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((text) => {
+        if (!active) return;
+        setExternalCues(text ? parseVttCues(text) : []);
+        setLoadedSubUrl(externalSubUrl);
+      })
+      .catch(() => {
+        if (!active) return;
+        setExternalCues([]);
+        setLoadedSubUrl(externalSubUrl);
+      });
+    return () => {
+      active = false;
+    };
+  }, [externalSubUrl]);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [errorHint, setErrorHint] = useState<string | null>(null);
@@ -425,11 +508,50 @@ export function HlsVideoPlayer({
 
   const handleSubtitleChange = (trackIndex: number) => {
     setActiveSubtitle(trackIndex);
+    if (trackIndex >= 0) {
+      setExternalSubtitleEnabled(false);
+    } else {
+      setExternalSubtitleEnabled(false);
+    }
     if (hlsRef.current) {
       hlsRef.current.subtitleTrack = trackIndex;
     }
     setOpenMenu('none');
   };
+
+  const handleEnableExternalSubtitle = () => {
+    setExternalSubtitleEnabled(true);
+    setActiveSubtitle(-1);
+    if (hlsRef.current) {
+      hlsRef.current.subtitleTrack = -1;
+    }
+    setOpenMenu('none');
+  };
+
+  const activeExternalCues = externalSubUrl && loadedSubUrl === externalSubUrl ? externalCues : [];
+  const hasExternalSubtitle = Boolean(externalSubtitle && activeExternalCues.length > 0);
+  const isExternalSubActive = hasExternalSubtitle && externalSubtitleEnabled && activeSubtitle === -1;
+
+  const activeCueText = (() => {
+    if (!isExternalSubActive) return '';
+    const t = currentTime + subtitleOffsetSec;
+    const matches: string[] = [];
+    for (const cue of activeExternalCues) {
+      if (t >= cue.start && t <= cue.end) {
+        matches.push(cue.text);
+      } else if (cue.start > t) {
+        break;
+      }
+    }
+    return matches.join('\n');
+  })();
+
+  const subtitleTextSizeClass =
+    subtitleSize === 'sm'
+      ? 'text-xs sm:text-sm'
+      : subtitleSize === 'lg'
+        ? 'text-lg sm:text-2xl'
+        : 'text-sm sm:text-lg';
 
   const handleSpeedChange = (rate: number) => {
     setPlaybackRate(rate);
@@ -497,6 +619,22 @@ export function HlsVideoPlayer({
         aria-label={`Player video ${title}`}
         className="w-full h-full object-contain bg-black cursor-pointer"
       />
+
+      {/* Custom External Subtitle Overlay */}
+      {activeCueText && !errorMessage && (
+        <div
+          aria-live="off"
+          className={`absolute inset-x-4 z-15 flex justify-center pointer-events-none transition-all duration-200 ${
+            showControls || !isPlaying ? 'bottom-20 sm:bottom-24' : 'bottom-5 sm:bottom-8'
+          }`}
+        >
+          <span
+            className={`max-w-[90%] px-3.5 py-1.5 rounded-lg bg-black/80 text-white font-medium text-center leading-snug whitespace-pre-line shadow-[0_2px_10px_rgba(0,0,0,0.85)] ${subtitleTextSizeClass}`}
+          >
+            {activeCueText}
+          </span>
+        </div>
+      )}
 
       {/* Center Play Overlay before first play */}
       {!hasStarted && !errorMessage && (
@@ -649,7 +787,7 @@ export function HlsVideoPlayer({
 
             {/* Right controls: Subtitles, Settings (Quality + Speed), Fullscreen */}
             <div className="flex items-center gap-1 relative">
-              {subtitles.length > 0 && (
+              {(hasExternalSubtitle || subtitles.length > 0) && (
                 <div className="relative">
                   <button
                     type="button"
@@ -657,43 +795,123 @@ export function HlsVideoPlayer({
                       setOpenMenu((prev) => (prev === 'subtitles' ? 'none' : 'subtitles'))
                     }
                     aria-label="Subtitrări"
+                    title="Subtitrări"
                     className={`p-2 transition-colors cursor-pointer ${
-                      activeSubtitle >= 0 ? 'text-rose-400' : 'text-zinc-300 hover:text-white'
+                      isExternalSubActive || activeSubtitle >= 0
+                        ? 'text-rose-400'
+                        : 'text-zinc-300 hover:text-white'
                     }`}
                   >
                     <Subtitles className="w-4 h-4" />
                   </button>
 
                   {openMenu === 'subtitles' && (
-                    <div className="absolute bottom-11 right-0 w-44 bg-[#111318]/95 border border-white/[0.1] rounded-lg p-1.5 shadow-2xl space-y-0.5">
-                      <p className="px-2.5 py-1 text-[11px] font-medium text-zinc-500">
-                        Subtitrări
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => handleSubtitleChange(-1)}
-                        className={`w-full text-left px-2.5 py-1.5 text-xs rounded transition-colors cursor-pointer ${
-                          activeSubtitle === -1
-                            ? 'bg-rose-600/20 text-rose-300'
-                            : 'text-zinc-300 hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        Oprite
-                      </button>
-                      {subtitles.map((sub) => (
+                    <div className="absolute bottom-11 right-0 w-56 bg-[#111318]/95 border border-white/[0.1] rounded-lg p-2 shadow-2xl space-y-2">
+                      <div className="space-y-0.5">
+                        <p className="px-2 py-0.5 text-[11px] font-medium text-zinc-500">
+                          Subtitrări
+                        </p>
                         <button
-                          key={sub.index}
                           type="button"
-                          onClick={() => handleSubtitleChange(sub.index)}
-                          className={`w-full text-left px-2.5 py-1.5 text-xs rounded transition-colors cursor-pointer truncate ${
-                            activeSubtitle === sub.index
+                          onClick={() => handleSubtitleChange(-1)}
+                          className={`w-full text-left px-2.5 py-1.5 text-xs rounded transition-colors cursor-pointer ${
+                            !isExternalSubActive && activeSubtitle === -1
                               ? 'bg-rose-600/20 text-rose-300'
                               : 'text-zinc-300 hover:bg-white/[0.06]'
                           }`}
                         >
-                          {sub.label}
+                          Oprite
                         </button>
-                      ))}
+                        {hasExternalSubtitle && externalSubtitle && (
+                          <button
+                            type="button"
+                            onClick={handleEnableExternalSubtitle}
+                            className={`w-full text-left px-2.5 py-1.5 text-xs rounded transition-colors cursor-pointer truncate ${
+                              isExternalSubActive
+                                ? 'bg-rose-600/20 text-rose-300'
+                                : 'text-zinc-300 hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            {externalSubtitle.label || 'Română'}
+                          </button>
+                        )}
+                        {subtitles.map((sub) => (
+                          <button
+                            key={sub.index}
+                            type="button"
+                            onClick={() => handleSubtitleChange(sub.index)}
+                            className={`w-full text-left px-2.5 py-1.5 text-xs rounded transition-colors cursor-pointer truncate ${
+                              activeSubtitle === sub.index
+                                ? 'bg-rose-600/20 text-rose-300'
+                                : 'text-zinc-300 hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            {sub.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {isExternalSubActive && (
+                        <>
+                          <div className="border-t border-white/[0.08] pt-2 space-y-1">
+                            <div className="flex items-center justify-between px-2">
+                              <span className="text-[11px] text-zinc-500">Sincronizare</span>
+                              <span className="text-[11px] font-mono text-zinc-300">
+                                {subtitleOffsetSec > 0 ? `+${subtitleOffsetSec.toFixed(1)}s` : `${subtitleOffsetSec.toFixed(1)}s`}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-1 px-1">
+                              <button
+                                type="button"
+                                onClick={() => setSubtitleOffsetSec((o) => Math.round((o - 0.5) * 10) / 10)}
+                                className="py-1 text-[11px] font-mono text-zinc-300 bg-white/[0.05] hover:bg-white/[0.1] rounded cursor-pointer"
+                              >
+                                -0.5s
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSubtitleOffsetSec(0)}
+                                className="py-1 text-[11px] font-mono text-zinc-300 bg-white/[0.05] hover:bg-white/[0.1] rounded cursor-pointer"
+                              >
+                                0s
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSubtitleOffsetSec((o) => Math.round((o + 0.5) * 10) / 10)}
+                                className="py-1 text-[11px] font-mono text-zinc-300 bg-white/[0.05] hover:bg-white/[0.1] rounded cursor-pointer"
+                              >
+                                +0.5s
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="border-t border-white/[0.08] pt-2 space-y-1">
+                            <p className="px-2 text-[11px] text-zinc-500">Mărime text</p>
+                            <div className="grid grid-cols-3 gap-1 px-1">
+                              {(
+                                [
+                                  ['sm', 'Mic'],
+                                  ['md', 'Normal'],
+                                  ['lg', 'Mare'],
+                                ] as const
+                              ).map(([sz, lbl]) => (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() => setSubtitleSize(sz)}
+                                  className={`py-1 text-[11px] rounded cursor-pointer ${
+                                    subtitleSize === sz
+                                      ? 'bg-rose-600 text-white'
+                                      : 'text-zinc-300 bg-white/[0.05] hover:bg-white/[0.1]'
+                                  }`}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>

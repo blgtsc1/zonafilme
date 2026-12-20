@@ -17,7 +17,7 @@ import {
   extractYouTubeEmbedUrl,
   isSafeExternalUrl,
 } from '@/lib/publicMovieService';
-import { HlsVideoPlayer } from './HlsVideoPlayer';
+import { HlsVideoPlayer, type ExternalSubtitleTrack } from './HlsVideoPlayer';
 import { PosterThumbnail } from './PosterThumbnail';
 
 interface MovieDetailViewProps {
@@ -53,7 +53,44 @@ export function MovieDetailView({
           : 'watch';
 
   const [activeTab, setActiveTab] = useState<'watch' | 'trailer'>(resolvedInitialTab);
+  const [subtitleState, setSubtitleState] = useState<{
+    slug: string;
+    track: ExternalSubtitleTrack | null;
+  }>({ slug: '', track: null });
   const trackedMovieRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!movie.slug) return;
+    let active = true;
+    const params = new URLSearchParams({
+      slug: movie.slug,
+      title: movie.title,
+      year: movie.year ? String(movie.year) : '',
+      tmdbId: movie.tmdbId || '',
+      auto: '1',
+    });
+
+    fetch(`/api/subtitles/lookup?${params.toString()}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { found?: boolean; subtitle?: ExternalSubtitleTrack | null } | null) => {
+        if (!active) return;
+        setSubtitleState({
+          slug: movie.slug,
+          track: data?.found && data.subtitle ? data.subtitle : null,
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setSubtitleState({ slug: movie.slug, track: null });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [movie.slug, movie.title, movie.year, movie.tmdbId]);
+
+  const activeExternalSubtitle =
+    subtitleState.slug === movie.slug ? subtitleState.track : null;
 
   useEffect(() => {
     if (!movie.slug || trackedMovieRef.current === movie.slug) return;
@@ -148,6 +185,7 @@ export function MovieDetailView({
               poster={movie.posterUrl}
               title={movie.title}
               sourceType={watchSourceType}
+              externalSubtitle={activeExternalSubtitle}
               onPlaybackStart={handleMoviePlay}
             />
           </div>
