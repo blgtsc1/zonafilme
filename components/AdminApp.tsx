@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   ArrowLeft,
+  BarChart3,
   ExternalLink,
   Film,
   LayoutList,
@@ -25,6 +26,7 @@ import {
 } from '@/lib/movieService';
 import type { Movie, MovieFormData } from '@/lib/movieTypes';
 import { AccessDeniedScreen } from './AccessDeniedScreen';
+import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LoginScreen } from './LoginScreen';
@@ -32,7 +34,7 @@ import { MovieDashboard } from './MovieDashboard';
 import { MovieForm } from './MovieForm';
 import { ToastNotification, type ToastMessage } from './ToastNotification';
 
-type ActiveView = 'dashboard' | 'create' | 'edit';
+type ActiveView = 'dashboard' | 'analytics' | 'create' | 'edit';
 type AdminStatus = 'idle' | 'checking' | 'authorized' | 'denied';
 
 function extractFriendlyError(err: unknown, fallback: string): string {
@@ -123,6 +125,18 @@ function AdminAppInner() {
           if (res.isAdmin) {
             setAdminStatus('authorized');
             setAdminDenyReason(undefined);
+            // Automatically register the admin's current IP so their own traffic is excluded from analytics
+            firebaseUser
+              .getIdToken()
+              .then((token) =>
+                fetch('/api/admin/analytics?days=1', {
+                  headers: { Authorization: `Bearer ${token}` },
+                  cache: 'no-store',
+                })
+              )
+              .catch(() => {
+                // Non-fatal
+              });
             setMoviesLoading(true);
             fetchAllMovies()
               .then((list) => {
@@ -165,6 +179,13 @@ function AdminAppInner() {
 
   const openDashboard = () => {
     setView('dashboard');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openAnalytics = () => {
+    setView('analytics');
     setEditingMovie(null);
     setFormServerError(null);
     setMobileMenuOpen(false);
@@ -269,9 +290,11 @@ function AdminAppInner() {
   const breadcrumbLabel =
     view === 'dashboard'
       ? 'Catalog filme'
-      : view === 'create'
-        ? 'Adaugă film'
-        : 'Editează film';
+      : view === 'analytics'
+        ? 'Statistici utilizatori'
+        : view === 'create'
+          ? 'Adaugă film'
+          : 'Editează film';
 
   return (
     <div className="min-h-screen bg-[#0A0B0E] text-zinc-100 flex">
@@ -321,6 +344,19 @@ function AdminAppInner() {
             >
               <LayoutList className="w-4 h-4 shrink-0" />
               Catalog filme
+            </button>
+
+            <button
+              type="button"
+              onClick={openAnalytics}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'analytics'
+                  ? 'bg-white/[0.06] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 shrink-0" />
+              Statistici utilizatori
             </button>
 
             <button
@@ -394,7 +430,7 @@ function AdminAppInner() {
           </div>
 
           <div className="shrink-0">
-            {view === 'dashboard' ? (
+            {view === 'dashboard' || view === 'analytics' ? (
               <button
                 type="button"
                 onClick={openCreateForm}
@@ -429,6 +465,8 @@ function AdminAppInner() {
               onToggleStatus={handleToggleStatus}
               onRequestDelete={setMovieToDelete}
             />
+          ) : view === 'analytics' ? (
+            <AdminAnalyticsPanel onNotify={showToast} />
           ) : (
             <MovieForm
               key={editingMovie ? `edit-${editingMovie.id}` : 'create-new'}

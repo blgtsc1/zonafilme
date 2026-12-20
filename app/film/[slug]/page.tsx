@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, Calendar, Clock, Film, Star } from 'lucide-react';
+import { MovieSlugTracker } from '@/components/AnalyticsTracker';
 import { fetchPublicCatalogServer, SITE_URL } from '@/lib/serverCatalog';
 
 export const dynamic = 'force-dynamic';
@@ -97,6 +98,7 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
 
   return (
     <div className="min-h-screen bg-[#0A0B0E] text-zinc-100">
+      <MovieSlugTracker slug={movie.slug} title={movie.title} />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

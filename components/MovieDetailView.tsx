@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Clock,
@@ -11,6 +11,7 @@ import {
   Users,
   Youtube,
 } from 'lucide-react';
+import { trackAnalyticsEvent } from '@/lib/analyticsClient';
 import type { Movie } from '@/lib/movieTypes';
 import {
   detectWatchSourceType,
@@ -53,6 +54,27 @@ export function MovieDetailView({
           : 'watch';
 
   const [activeTab, setActiveTab] = useState<'watch' | 'trailer'>(resolvedInitialTab);
+  const trackedMovieRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!movie.slug || trackedMovieRef.current === movie.slug) return;
+    trackedMovieRef.current = movie.slug;
+    trackAnalyticsEvent({
+      type: 'movie_open',
+      path: `/film/${movie.slug}`,
+      movieSlug: movie.slug,
+      movieTitle: movie.title,
+    });
+  }, [movie.slug, movie.title]);
+
+  const handleMoviePlay = useCallback(() => {
+    trackAnalyticsEvent({
+      type: 'movie_play',
+      path: `/film/${movie.slug}`,
+      movieSlug: movie.slug,
+      movieTitle: movie.title,
+    });
+  }, [movie.slug, movie.title]);
 
   const similarMovies = useMemo(() => {
     if (movie.genres.length === 0) {
@@ -127,6 +149,7 @@ export function MovieDetailView({
               poster={movie.posterUrl}
               title={movie.title}
               sourceType={watchSourceType}
+              onPlaybackStart={handleMoviePlay}
             />
           </div>
         ) : (
@@ -189,6 +212,7 @@ export function MovieDetailView({
                 href={movie.watchUrl.trim()}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={handleMoviePlay}
                 className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-rose-400 transition-colors whitespace-nowrap"
               >
                 Deschide sursa direct

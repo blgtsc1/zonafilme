@@ -9,14 +9,38 @@ interface RateBucketEntry {
 const rateBuckets = new Map<string, Map<string, RateBucketEntry>>();
 const MAX_KEYS_PER_BUCKET = 5_000;
 
+export function normalizeIp(raw: string): string {
+  let ip = raw.trim().toLowerCase();
+  if (!ip) return '';
+  if (ip.startsWith('[')) {
+    const closeIdx = ip.indexOf(']');
+    if (closeIdx > 0) ip = ip.slice(1, closeIdx);
+  }
+  if (ip.startsWith('::ffff:')) {
+    ip = ip.slice(7);
+  }
+  return ip.slice(0, 64);
+}
+
 export function extractClientIp(req: NextRequest): string {
+  const cfIp = req.headers.get('cf-connecting-ip');
+  if (cfIp) {
+    const normalized = normalizeIp(cfIp);
+    if (normalized) return normalized;
+  }
+  const realIp = req.headers.get('x-real-ip');
+  if (realIp) {
+    const normalized = normalizeIp(realIp);
+    if (normalized) return normalized;
+  }
   const xff = req.headers.get('x-forwarded-for');
   if (xff) {
-    const first = xff.split(',')[0]?.trim();
-    if (first) return first.slice(0, 64);
+    const parts = xff
+      .split(',')
+      .map((s) => normalizeIp(s))
+      .filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
   }
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp.slice(0, 64);
   return 'unknown';
 }
 

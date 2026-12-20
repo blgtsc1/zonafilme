@@ -23,6 +23,7 @@ interface HlsVideoPlayerProps {
   poster?: string;
   title: string;
   sourceType: 'hls' | 'video';
+  onPlaybackStart?: () => void;
 }
 
 interface QualityLevel {
@@ -48,11 +49,27 @@ function formatTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function HlsVideoPlayer({ src, poster, title, sourceType }: HlsVideoPlayerProps) {
+export function HlsVideoPlayer({
+  src,
+  poster,
+  title,
+  sourceType,
+  onPlaybackStart,
+}: HlsVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const hideControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onPlaybackStartRef = useRef(onPlaybackStart);
+  const hasReportedPlayRef = useRef(false);
+
+  useEffect(() => {
+    onPlaybackStartRef.current = onPlaybackStart;
+  }, [onPlaybackStart]);
+
+  useEffect(() => {
+    hasReportedPlayRef.current = false;
+  }, [src]);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
@@ -257,6 +274,10 @@ export function HlsVideoPlayer({ src, poster, title, sourceType }: HlsVideoPlaye
     const onPlaying = () => {
       setIsBuffering(false);
       setErrorMessage(null);
+      if (!hasReportedPlayRef.current) {
+        hasReportedPlayRef.current = true;
+        onPlaybackStartRef.current?.();
+      }
     };
     const onCanPlay = () => setIsBuffering(false);
     const onTimeUpdate = () => setCurrentTime(video.currentTime || 0);

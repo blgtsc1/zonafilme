@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { AnalyticsTracker } from '@/components/AnalyticsTracker';
 import { ENTITY_LINKS, SITE_URL } from '@/lib/serverCatalog';
 import './globals.css';
 
@@ -125,6 +126,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         suppressHydrationWarning
         className="bg-[#0A0B0E] text-zinc-100 font-sans antialiased selection:bg-rose-500/30 selection:text-rose-100"
       >
+        <AnalyticsTracker />
         {children}
       </body>
     </html>
