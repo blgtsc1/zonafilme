@@ -1,17 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { RemoteSubtitleCandidate, SubtitlePublicInfo } from './subtitleTypes';
+import type { SubtitlePublicInfo } from './subtitleTypes';
 
-export type { RemoteSubtitleCandidate, SubtitlePublicInfo };
+export type { SubtitlePublicInfo };
 
 export interface SubtitleRecord {
   slug: string;
   fileName: string;
   label: string;
   language: string;
-  source: 'auto' | 'manual';
+  source: 'manual';
   releaseName: string;
-  imdbId?: string;
   offsetSec?: number;
   updatedAt: number;
 }
@@ -19,23 +18,15 @@ export interface SubtitleRecord {
 interface SubtitleMapStore {
   version: 1;
   items: Record<string, SubtitleRecord>;
-  notFoundCache: Record<string, number>;
 }
 
 interface SubtitleRuntime {
   dir: string;
   mapFile: string;
   store: SubtitleMapStore;
-  inFlight: Map<string, Promise<SubtitleRecord | null>>;
 }
 
 const MAX_SUBTITLE_BYTES = 4 * 1024 * 1024;
-const NOT_FOUND_TTL_MS = 6 * 60 * 60 * 1000;
-
-const ALLOWED_DOWNLOAD_HOSTS = [
-  'strem.io',
-  'opensubtitles.org',
-];
 
 const globalForSubtitles = globalThis as typeof globalThis & {
   __zonafilmeSubtitles?: SubtitleRuntime;
@@ -69,7 +60,7 @@ function getRuntime(): SubtitleRuntime {
 
   const dir = resolveSubtitlesDir();
   const mapFile = path.join(dir, 'map.json');
-  let store: SubtitleMapStore = { version: 1, items: {}, notFoundCache: {} };
+  let store: SubtitleMapStore = { version: 1, items: {} };
 
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -79,22 +70,17 @@ function getRuntime(): SubtitleRuntime {
         store = {
           version: 1,
           items: parsed.items,
-          notFoundCache:
-            parsed.notFoundCache && typeof parsed.notFoundCache === 'object'
-              ? parsed.notFoundCache
-              : {},
         };
       }
     }
   } catch {
-    // start with empty map if unreadable
+    // start with empty map
   }
 
   const rt: SubtitleRuntime = {
     dir,
     mapFile,
     store,
-    inFlight: new Map(),
   };
   globalForSubtitles.__zonafilmeSubtitles = rt;
   return rt;
@@ -128,9 +114,8 @@ export function toPublicInfo(rec: SubtitleRecord): SubtitlePublicInfo {
     url: `/api/subtitles/file/${encodeURIComponent(rec.fileName)}?v=${rec.updatedAt}`,
     label: rec.label,
     language: rec.language,
-    source: rec.source,
+    source: 'manual',
     releaseName: rec.releaseName,
-    imdbId: rec.imdbId,
     offsetSec,
     updatedAt: rec.updatedAt,
   };
@@ -191,11 +176,6 @@ function formatVttSeconds(totalSeconds: number): string {
 
 function applyOffsetToVtt(vttContent: string, offsetSec: number): string {
   if (!offsetSec || !Number.isFinite(offsetSec)) return vttContent;
-  // Positive offsetSec shifts subtitles EARLIER (matching player formula t = videoTime + offsetSec,
-  // i.e., cue originally at 15s with +3s offset appears at 12s).
-  // Wait: let's keep intuitive convention:
-  //   offsetSec = -2.0 -> subtitles appear 2s EARLIER (subtract 2s from cue times)
-  //   offsetSec = +2.0 -> subtitles appear 2s LATER (add 2s to cue times)
   const tsLineRegex =
     /^(\d{1,2}:\d{2}(?::\d{2})?\.\d{3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?\.\d{3})(.*)$/;
 
@@ -260,9 +240,8 @@ export function deleteSubtitleRecord(slug: string): boolean {
       // ignore unlink failure
     }
     delete rt.store.items[key];
+    saveMap(rt);
   }
-  delete rt.store.notFoundCache[key];
-  saveMap(rt);
   return Boolean(rec);
 }
 
@@ -282,7 +261,6 @@ function decodeSubtitleBuffer(buf: Buffer): string {
   let text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
   const replacementCount = (text.match(/\uFFFD/g) || []).length;
 
-  // If invalid UTF-8 bytes exist (typical Romanian CP1250 / ISO-8859-2 .srt), decode as windows-1250
   if (replacementCount > 0) {
     try {
       text = new TextDecoder('windows-1250').decode(buf);
@@ -295,7 +273,6 @@ function decodeSubtitleBuffer(buf: Buffer): string {
     }
   }
 
-  // Strip UTF-8 BOM and normalize Romanian cedilla letters to modern comma-below letters
   return text
     .replace(/^\uFEFF/, '')
     .replace(/ş/g, 'ș')
@@ -335,7 +312,7 @@ export function convertSubtitleBufferToVtt(buf: Buffer): string {
     throw new Error('Fișierul de subtitrare nu conține text.');
   }
   if (/^<!doctype\s+html|^<html\b/i.test(trimmed)) {
-    throw new Error('Fișierul descărcat nu este o subtitrare validă.');
+    throw new Error('Fișierul încărcat nu este o subtitrare validă.');
   }
 
   const lines = trimmed.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
@@ -357,7 +334,6 @@ export function convertSubtitleBufferToVtt(buf: Buffer): string {
       continue;
     }
 
-    // Skip numeric SRT cue index if next line is a timestamp
     if (/^\d+$/.test(line) && i + 1 < lines.length && tsRegex.test(lines[i + 1].trim())) {
       i += 1;
       continue;
@@ -370,7 +346,6 @@ export function convertSubtitleBufferToVtt(buf: Buffer): string {
       const cueTextLines: string[] = [];
       i += 1;
       while (i < lines.length && lines[i].trim() !== '') {
-        // Strip ASS positioning tags like {\an8} while keeping readable text
         const cleanedLine = lines[i]
           .replace(/\{\\[^}]+\}/g, '')
           .replace(/<\/?(?:font|u|s|b|i|span)[^>]*>/gi, '')
@@ -398,30 +373,32 @@ export function convertSubtitleBufferToVtt(buf: Buffer): string {
   return outLines.join('\n');
 }
 
-function saveVttForSlug(
-  slug: string,
-  vttContent: string,
-  meta: {
-    label: string;
-    language: string;
-    source: 'auto' | 'manual';
-    releaseName: string;
-    imdbId?: string;
-  }
-): SubtitleRecord {
+export function saveManualSubtitle(params: {
+  slug: string;
+  buffer: Buffer;
+  filename?: string;
+  language?: string;
+  label?: string;
+}): SubtitleRecord {
   const rt = getRuntime();
-  const cleanSlug = sanitizeSlugKey(slug);
+  const cleanSlug = sanitizeSlugKey(params.slug);
   if (!cleanSlug) {
     throw new Error('Slug de film invalid.');
   }
+
+  const vtt = convertSubtitleBufferToVtt(params.buffer);
+  const lang = (params.language || 'ro').trim().toLowerCase().slice(0, 8) || 'ro';
+  const label =
+    (params.label || '').trim().slice(0, 60) ||
+    (lang === 'ro' ? 'Română' : lang === 'en' ? 'Engleză' : lang.toUpperCase());
+  const releaseName = (params.filename || 'subtitrare.srt').trim().slice(0, 180);
 
   const prev = rt.store.items[cleanSlug];
   const now = Date.now();
   const fileName = `${cleanSlug}-${now}.vtt`;
   fs.mkdirSync(rt.dir, { recursive: true });
-  fs.writeFileSync(path.join(rt.dir, fileName), vttContent, { encoding: 'utf8', mode: 0o644 });
+  fs.writeFileSync(path.join(rt.dir, fileName), vtt, { encoding: 'utf8', mode: 0o644 });
 
-  // Clean up previous subtitle file for this movie
   if (prev && prev.fileName && prev.fileName !== fileName) {
     try {
       const oldPath = path.join(rt.dir, prev.fileName);
@@ -434,439 +411,14 @@ function saveVttForSlug(
   const rec: SubtitleRecord = {
     slug: cleanSlug,
     fileName,
-    label: meta.label,
-    language: meta.language,
-    source: meta.source,
-    releaseName: meta.releaseName.slice(0, 180),
-    imdbId: meta.imdbId,
-    updatedAt: now,
-  };
-  rt.store.items[cleanSlug] = rec;
-  delete rt.store.notFoundCache[cleanSlug];
-  saveMap(rt);
-  return rec;
-}
-
-export function saveManualSubtitle(params: {
-  slug: string;
-  buffer: Buffer;
-  filename?: string;
-  language?: string;
-  label?: string;
-}): SubtitleRecord {
-  const vtt = convertSubtitleBufferToVtt(params.buffer);
-  const lang = (params.language || 'ro').trim().toLowerCase().slice(0, 8) || 'ro';
-  const label =
-    (params.label || '').trim().slice(0, 60) ||
-    (lang === 'ro' ? 'Română' : lang === 'en' ? 'Engleză' : lang.toUpperCase());
-  const releaseName = (params.filename || 'subtitrare-manuala.srt').trim().slice(0, 180);
-
-  return saveVttForSlug(params.slug, vtt, {
     label,
     language: lang,
     source: 'manual',
     releaseName,
-  });
-}
-
-function buildTitleVariants(title: string): string[] {
-  const clean = (title || '').trim();
-  if (!clean) return [];
-  const variants = new Set<string>();
-
-  // If title has parentheses like "Începutul (Inception)", try the original title in parentheses first
-  const parenMatch = clean.match(/\(([^()]{2,80})\)/);
-  if (parenMatch?.[1]) {
-    const inside = parenMatch[1].replace(/\b(19|20)\d{2}\b/g, '').trim();
-    if (inside.length >= 2) variants.add(inside);
-  }
-
-  const stripped = clean
-    .replace(/\([^()]*\)/g, ' ')
-    .replace(/\b(19|20)\d{2}\b/g, ' ')
-    .replace(/\b(hd|full\s*hd|1080p|720p|4k|subtitrat|online|romana|rosub)\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (stripped.length >= 2) variants.add(stripped);
-  variants.add(clean);
-
-  return Array.from(variants);
-}
-
-async function tmdbFetchJson(apiPath: string): Promise<Record<string, unknown> | null> {
-  const apiKey = (process.env.TMDB_API_KEY || '').trim();
-  if (!apiKey) return null;
-
-  const isV4Bearer = apiKey.length > 50 || apiKey.includes('.');
-  const sep = apiPath.includes('?') ? '&' : '?';
-  const url = isV4Bearer
-    ? `https://api.themoviedb.org/3${apiPath}`
-    : `https://api.themoviedb.org/3${apiPath}${sep}api_key=${encodeURIComponent(apiKey)}`;
-
-  try {
-    const res = await fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        ...(isV4Bearer ? { Authorization: `Bearer ${apiKey}` } : {}),
-      },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-async function resolveImdbViaTmdb(params: {
-  title: string;
-  year?: number;
-  tmdbId?: string;
-}): Promise<{ imdbId: string; matchedTitle: string } | null> {
-  const cleanTmdbId = (params.tmdbId || '').replace(/\D/g, '');
-  if (cleanTmdbId) {
-    const ext = await tmdbFetchJson(`/movie/${cleanTmdbId}/external_ids`);
-    const imdbId = typeof ext?.imdb_id === 'string' ? ext.imdb_id.trim() : '';
-    if (/^tt\d{5,12}$/i.test(imdbId)) {
-      return { imdbId, matchedTitle: params.title };
-    }
-  }
-
-  const variants = buildTitleVariants(params.title);
-  const year = params.year && params.year >= 1888 && params.year <= 2100 ? params.year : undefined;
-
-  for (const query of variants) {
-    const attempts = year
-      ? [`/search/movie?query=${encodeURIComponent(query)}&year=${year}`, `/search/movie?query=${encodeURIComponent(query)}`]
-      : [`/search/movie?query=${encodeURIComponent(query)}`];
-
-    for (const apiPath of attempts) {
-      const search = await tmdbFetchJson(apiPath);
-      const results = Array.isArray(search?.results)
-        ? (search.results as Array<{
-            id?: number;
-            title?: string;
-            original_title?: string;
-            release_date?: string;
-            popularity?: number;
-          }>)
-        : [];
-      if (results.length === 0) continue;
-
-      // Pick best match (exact year match first, then highest popularity)
-      const sorted = [...results].sort((a, b) => {
-        const ay = Number((a.release_date || '').slice(0, 4)) || 0;
-        const by = Number((b.release_date || '').slice(0, 4)) || 0;
-        const aYearHit = year && ay === year ? 2 : year && Math.abs(ay - year) <= 1 ? 1 : 0;
-        const bYearHit = year && by === year ? 2 : year && Math.abs(by - year) <= 1 ? 1 : 0;
-        if (bYearHit !== aYearHit) return bYearHit - aYearHit;
-        return (b.popularity || 0) - (a.popularity || 0);
-      });
-
-      const best = sorted[0];
-      if (!best?.id) continue;
-
-      const ext = await tmdbFetchJson(`/movie/${best.id}/external_ids`);
-      const imdbId = typeof ext?.imdb_id === 'string' ? ext.imdb_id.trim() : '';
-      if (/^tt\d{5,12}$/i.test(imdbId)) {
-        return {
-          imdbId,
-          matchedTitle: best.original_title || best.title || query,
-        };
-      }
-    }
-  }
-
-  return null;
-}
-
-async function resolveImdbViaSuggestion(params: {
-  title: string;
-  year?: number;
-}): Promise<{ imdbId: string; matchedTitle: string } | null> {
-  const variants = buildTitleVariants(params.title);
-  const year = params.year && params.year >= 1888 && params.year <= 2100 ? params.year : undefined;
-
-  for (const variant of variants) {
-    const query = year ? `${variant} ${year}` : variant;
-    try {
-      const res = await fetch(
-        `https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(query)}.json`,
-        {
-          headers: { Accept: 'application/json', 'User-Agent': 'ZonaFilme/1.0' },
-          cache: 'no-store',
-          signal: AbortSignal.timeout(7_000),
-        }
-      );
-      if (!res.ok) continue;
-      const data = (await res.json()) as {
-        d?: Array<{ id?: string; l?: string; qid?: string; y?: number }>;
-      };
-      const items = (data.d || []).filter(
-        (item) =>
-          typeof item.id === 'string' &&
-          /^tt\d{5,12}$/i.test(item.id) &&
-          (!item.qid || item.qid === 'movie' || item.qid === 'tvMovie')
-      );
-      if (items.length === 0) continue;
-
-      items.sort((a, b) => {
-        const aHit = year && a.y === year ? 2 : year && a.y && Math.abs(a.y - year) <= 1 ? 1 : 0;
-        const bHit = year && b.y === year ? 2 : year && b.y && Math.abs(b.y - year) <= 1 ? 1 : 0;
-        return bHit - aHit;
-      });
-      const top = items[0];
-      if (top?.id) {
-        return { imdbId: top.id, matchedTitle: top.l || variant };
-      }
-    } catch {
-      // try next variant
-    }
-  }
-  return null;
-}
-
-function scoreSubtitleCandidate(item: {
-  lang: string;
-  releaseName: string;
-  format: string;
-  fpsMilli?: number;
-}): number {
-  let score = 0;
-  const text = `${item.releaseName} ${item.format}`.toLowerCase();
-
-  if (/^(ron|rum|ro)$/i.test(item.lang)) score += 1000;
-  else if (/^(eng|en)$/i.test(item.lang)) score += 200;
-
-  if (/web-?dl|webrip|amzn|nf\.|netflix|dsnp|hmax|atvp|bluray|bdrip|brrip|1080p|720p|2160p|remux/i.test(text)) {
-    score += 120;
-  } else if (/hdtv|dvdrip|dvd/i.test(text)) {
-    score += 30;
-  }
-
-  if (/\b(cam|hdcam|ts|hdts|telesync|scr|screener|workprint|r5|telecine)\b/i.test(text)) {
-    score -= 150;
-  }
-  if (/\bpal\b/i.test(text) || item.fpsMilli === 25000) {
-    score -= 50;
-  }
-  if (item.fpsMilli === 23976 || item.fpsMilli === 24000) score += 25;
-  if (/\.srt$/i.test(item.releaseName)) score += 10;
-
-  return score;
-}
-
-export function isAllowedSubtitleDownloadUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    return ALLOWED_DOWNLOAD_HOSTS.some(
-      (allowed) => host === allowed || host.endsWith(`.${allowed}`)
-    );
-  } catch {
-    return false;
-  }
-}
-
-export async function searchRemoteSubtitles(params: {
-  title: string;
-  year?: number;
-  tmdbId?: string;
-}): Promise<{
-  imdbId: string | null;
-  matchedTitle: string | null;
-  candidates: RemoteSubtitleCandidate[];
-}> {
-  const resolved =
-    (await resolveImdbViaTmdb(params)) || (await resolveImdbViaSuggestion(params));
-  if (!resolved) {
-    return { imdbId: null, matchedTitle: null, candidates: [] };
-  }
-
-  try {
-    const res = await fetch(
-      `https://opensubtitles-v3.strem.io/subtitles/movie/${encodeURIComponent(resolved.imdbId)}.json`,
-      {
-        headers: { Accept: 'application/json', 'User-Agent': 'ZonaFilme/1.0' },
-        cache: 'no-store',
-        signal: AbortSignal.timeout(10_000),
-      }
-    );
-    if (!res.ok) {
-      return { imdbId: resolved.imdbId, matchedTitle: resolved.matchedTitle, candidates: [] };
-    }
-
-    const payload = (await res.json()) as {
-      subtitles?: Array<{
-        id?: string;
-        url?: string;
-        lang?: string;
-        subtitleFileName?: string;
-        movieReleaseName?: string;
-        releaseFormat?: string;
-        fpsMilli?: number;
-      }>;
-    };
-
-    const rawList = Array.isArray(payload.subtitles) ? payload.subtitles : [];
-    const mapped: RemoteSubtitleCandidate[] = [];
-
-    for (const s of rawList) {
-      const langRaw = (s.lang || '').trim().toLowerCase();
-      const isRo = /^(ron|rum|ro)$/.test(langRaw);
-      const isEn = /^(eng|en)$/.test(langRaw);
-      if (!isRo && !isEn) continue;
-      if (!s.url || !isAllowedSubtitleDownloadUrl(s.url)) continue;
-
-      const releaseName = (s.subtitleFileName || s.movieReleaseName || 'subtitrare.srt').trim();
-      const format = (s.releaseFormat || '').trim();
-      const score = scoreSubtitleCandidate({
-        lang: langRaw,
-        releaseName,
-        format,
-        fpsMilli: s.fpsMilli,
-      });
-
-      mapped.push({
-        id: String(s.id || mapped.length),
-        url: s.url,
-        lang: isRo ? 'ro' : 'en',
-        langLabel: isRo ? 'Română' : 'Engleză',
-        releaseName,
-        format: format || 'SRT',
-        fps: s.fpsMilli ? `${(s.fpsMilli / 1000).toFixed(3).replace(/\.?0+$/, '')} fps` : undefined,
-        score,
-        provider: 'OpenSubtitles',
-      });
-    }
-
-    mapped.sort((a, b) => b.score - a.score);
-
-    // Keep up to 12 Romanian + up to 5 English fallback candidates
-    const roList = mapped.filter((c) => c.lang === 'ro').slice(0, 12);
-    const enList = mapped.filter((c) => c.lang === 'en').slice(0, 5);
-
-    return {
-      imdbId: resolved.imdbId,
-      matchedTitle: resolved.matchedTitle,
-      candidates: [...roList, ...enList],
-    };
-  } catch {
-    return { imdbId: resolved.imdbId, matchedTitle: resolved.matchedTitle, candidates: [] };
-  }
-}
-
-export async function downloadAndBindRemoteSubtitle(params: {
-  slug: string;
-  url: string;
-  language?: string;
-  releaseName?: string;
-  imdbId?: string;
-  source?: 'auto' | 'manual';
-}): Promise<SubtitleRecord> {
-  if (!isAllowedSubtitleDownloadUrl(params.url)) {
-    throw new Error('Sursa de descărcare a subtitrării nu este permisă.');
-  }
-
-  const res = await fetch(params.url, {
-    headers: { 'User-Agent': 'ZonaFilme/1.0' },
-    cache: 'no-store',
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!res.ok) {
-    throw new Error(`Descărcarea subtitrării a eșuat (HTTP ${res.status}).`);
-  }
-
-  const arrBuf = await res.arrayBuffer();
-  const buf = Buffer.from(arrBuf);
-  const vtt = convertSubtitleBufferToVtt(buf);
-
-  const lang = (params.language || 'ro').trim().toLowerCase() === 'en' ? 'en' : 'ro';
-  const label = lang === 'ro' ? 'Română' : 'Engleză';
-
-  return saveVttForSlug(params.slug, vtt, {
-    label,
-    language: lang,
-    source: params.source || 'auto',
-    releaseName: params.releaseName || 'OpenSubtitles',
-    imdbId: params.imdbId,
-  });
-}
-
-export async function autoFetchRomanianSubtitleForMovie(params: {
-  slug: string;
-  title: string;
-  year?: number;
-  tmdbId?: string;
-  force?: boolean;
-}): Promise<{
-  record: SubtitleRecord | null;
-  status: 'existing' | 'downloaded' | 'not_found';
-  imdbId?: string | null;
-}> {
-  const rt = getRuntime();
-  const cleanSlug = sanitizeSlugKey(params.slug);
-  if (!cleanSlug || !params.title.trim()) {
-    return { record: null, status: 'not_found' };
-  }
-
-  const existing = getSubtitleRecord(cleanSlug);
-  if (existing && !params.force) {
-    return { record: existing, status: 'existing', imdbId: existing.imdbId };
-  }
-
-  if (!params.force) {
-    const lastMiss = rt.store.notFoundCache[cleanSlug];
-    if (lastMiss && Date.now() - lastMiss < NOT_FOUND_TTL_MS) {
-      return { record: null, status: 'not_found' };
-    }
-  }
-
-  const existingJob = rt.inFlight.get(cleanSlug);
-  if (existingJob) {
-    const rec = await existingJob;
-    return { record: rec, status: rec ? 'downloaded' : 'not_found' };
-  }
-
-  const job = (async (): Promise<SubtitleRecord | null> => {
-    const search = await searchRemoteSubtitles({
-      title: params.title,
-      year: params.year,
-      tmdbId: params.tmdbId,
-    });
-
-    const roCandidates = search.candidates.filter((c) => c.lang === 'ro').slice(0, 3);
-    for (const candidate of roCandidates) {
-      try {
-        return await downloadAndBindRemoteSubtitle({
-          slug: cleanSlug,
-          url: candidate.url,
-          language: 'ro',
-          releaseName: candidate.releaseName,
-          imdbId: search.imdbId || undefined,
-          source: 'auto',
-        });
-      } catch {
-        // Try next Romanian candidate
-      }
-    }
-
-    rt.store.notFoundCache[cleanSlug] = Date.now();
-    saveMap(rt);
-    return null;
-  })();
-
-  rt.inFlight.set(cleanSlug, job);
-  try {
-    const rec = await job;
-    return {
-      record: rec,
-      status: rec ? 'downloaded' : 'not_found',
-      imdbId: rec?.imdbId,
-    };
-  } finally {
-    rt.inFlight.delete(cleanSlug);
-  }
+    offsetSec: 0,
+    updatedAt: now,
+  };
+  rt.store.items[cleanSlug] = rec;
+  saveMap(rt);
+  return rec;
 }

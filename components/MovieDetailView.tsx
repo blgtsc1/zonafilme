@@ -62,15 +62,8 @@ export function MovieDetailView({
   useEffect(() => {
     if (!movie.slug) return;
     let active = true;
-    const params = new URLSearchParams({
-      slug: movie.slug,
-      title: movie.title,
-      year: movie.year ? String(movie.year) : '',
-      tmdbId: movie.tmdbId || '',
-      auto: '1',
-    });
 
-    fetch(`/api/subtitles/lookup?${params.toString()}`, { cache: 'no-store' })
+    fetch(`/api/subtitles/lookup?slug=${encodeURIComponent(movie.slug)}`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { found?: boolean; subtitle?: ExternalSubtitleTrack | null } | null) => {
         if (!active) return;
@@ -87,7 +80,7 @@ export function MovieDetailView({
     return () => {
       active = false;
     };
-  }, [movie.slug, movie.title, movie.year, movie.tmdbId]);
+  }, [movie.slug]);
 
   const activeExternalSubtitle =
     subtitleState.slug === movie.slug ? subtitleState.track : null;

@@ -28,7 +28,6 @@ import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
 import { PosterThumbnail } from './PosterThumbnail';
 
 export interface MovieSubmitSubtitleOptions {
-  autoSearchSubtitle: boolean;
   manualSubtitleFile: File | null;
 }
 
@@ -57,7 +56,6 @@ export function MovieForm({
     initialMovie ? movieToFormData(initialMovie) : createEmptyMovieForm()
   );
   const [errors, setErrors] = useState<ValidationErrors>({});
-  const [autoSearchSubtitle, setAutoSearchSubtitle] = useState<boolean>(!initialMovie);
   const [manualSubtitleFile, setManualSubtitleFile] = useState<File | null>(null);
 
   const computedSlug = useMemo(() => generateSlug(form.title), [form.title]);
@@ -116,7 +114,6 @@ export function MovieForm({
         slug: computedSlug,
       },
       {
-        autoSearchSubtitle,
         manualSubtitleFile,
       }
     );
@@ -458,77 +455,69 @@ export function MovieForm({
               </p>
             </div>
 
-            {/* Subtitle section */}
+            {/* Subtitle section (Manual .srt / .vtt only) */}
             <div className="space-y-3 border-t border-white/[0.08] pt-5">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium text-zinc-200 flex items-center gap-1.5">
                   <Subtitles className="w-4 h-4 text-rose-400" />
-                  Subtitrare (RO)
+                  Subtitrare (.srt / .vtt)
                 </span>
                 {currentSubtitle && (
                   <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
                     <CheckCircle2 className="w-3 h-3" />
-                    {currentSubtitle.source === 'manual' ? 'Manuală' : 'Auto'}
+                    {currentSubtitle.label}
                   </span>
                 )}
               </div>
 
-              {isEditing && initialMovie && onOpenSubtitleManager ? (
-                <div className="space-y-2">
-                  <p className="text-xs text-zinc-500 truncate">
-                    {currentSubtitle
-                      ? currentSubtitle.releaseName
-                      : 'Nicio subtitrare atașată încă.'}
-                  </p>
+              {currentSubtitle && !manualSubtitleFile && (
+                <p
+                  className="text-xs font-mono text-zinc-400 truncate"
+                  title={currentSubtitle.releaseName}
+                >
+                  Activă: {currentSubtitle.releaseName}
+                </p>
+              )}
+
+              {manualSubtitleFile ? (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-200">
+                  <span className="truncate">{manualSubtitleFile.name}</span>
                   <button
                     type="button"
-                    onClick={() => onOpenSubtitleManager(initialMovie)}
-                    className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-medium text-zinc-200 bg-[#171A21] hover:bg-[#1E222B] border border-white/[0.08] rounded-lg transition-colors cursor-pointer"
+                    onClick={() => setManualSubtitleFile(null)}
+                    aria-label="Elimină fișierul"
+                    className="text-emerald-300 hover:text-white cursor-pointer shrink-0"
                   >
-                    <Subtitles className="w-3.5 h-3.5 text-rose-400" />
-                    Caută automat / Încarcă .srt
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ) : (
-                <div className="space-y-2.5">
-                  <label className="flex items-start gap-2.5 text-xs text-zinc-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={autoSearchSubtitle}
-                      onChange={(e) => setAutoSearchSubtitle(e.target.checked)}
-                      className="mt-0.5 w-3.5 h-3.5 accent-rose-600 cursor-pointer"
-                    />
-                    <span>Caută automat subtitrare în română la salvare</span>
-                  </label>
+                <label className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-dashed border-white/[0.15] hover:border-rose-500/50 bg-[#171A21]/70 text-xs text-zinc-300 cursor-pointer transition-colors">
+                  <Upload className="w-3.5 h-3.5 text-rose-400" />
+                  <span>
+                    {currentSubtitle ? 'Încarcă altă subtitrare (.srt / .vtt)' : 'Încarcă subtitrare (.srt / .vtt)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".srt,.vtt,text/vtt,application/x-subrip,text/plain"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setManualSubtitleFile(f);
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+              )}
 
-                  {manualSubtitleFile ? (
-                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-200">
-                      <span className="truncate">{manualSubtitleFile.name}</span>
-                      <button
-                        type="button"
-                        onClick={() => setManualSubtitleFile(null)}
-                        aria-label="Elimină fișierul"
-                        className="text-emerald-300 hover:text-white cursor-pointer shrink-0"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ) : (
-                    <label className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-dashed border-white/[0.15] hover:border-rose-500/50 bg-[#171A21]/70 text-xs text-zinc-300 cursor-pointer transition-colors">
-                      <Upload className="w-3.5 h-3.5 text-zinc-400" />
-                      <span>Încarcă manual .srt / .vtt</span>
-                      <input
-                        type="file"
-                        accept=".srt,.vtt,text/vtt,application/x-subrip,text/plain"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0] || null;
-                          setManualSubtitleFile(f);
-                        }}
-                        className="sr-only"
-                      />
-                    </label>
-                  )}
-                </div>
+              {isEditing && initialMovie && onOpenSubtitleManager && currentSubtitle && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSubtitleManager(initialMovie)}
+                  className="w-full h-8 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-medium text-zinc-300 bg-[#171A21] hover:bg-[#1E222B] border border-white/[0.08] rounded-lg transition-colors cursor-pointer"
+                >
+                  <Subtitles className="w-3.5 h-3.5 text-zinc-400" />
+                  Sincronizează / Șterge subtitrarea
+                </button>
               )}
             </div>
 

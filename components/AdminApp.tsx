@@ -72,7 +72,6 @@ function AdminAppInner() {
   const [movies, setMovies] = useState<Movie[]>([]);
   const [subtitlesMap, setSubtitlesMap] = useState<Record<string, SubtitlePublicInfo>>({});
   const [subtitleMovie, setSubtitleMovie] = useState<Movie | null>(null);
-  const [bulkSearchingSubtitles, setBulkSearchingSubtitles] = useState(false);
   const [moviesLoading, setMoviesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formServerError, setFormServerError] = useState<string | null>(null);
@@ -240,51 +239,6 @@ function AdminAppInner() {
     });
   }, []);
 
-  const handleBulkSearchSubtitles = async () => {
-    if (!user || movies.length === 0) return;
-    setBulkSearchingSubtitles(true);
-    try {
-      const token = await user.getIdToken();
-      const missing = movies.filter((m) => !subtitlesMap[m.slug.toLowerCase()]);
-      if (missing.length === 0) {
-        showToast('success', 'Toate filmele din catalog au deja subtitrare atașată.');
-        return;
-      }
-      const res = await fetch('/api/admin/subtitles', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          action: 'bulk_auto',
-          movies: missing.map((m) => ({
-            slug: m.slug,
-            title: m.title,
-            year: m.year,
-            tmdbId: m.tmdbId,
-          })),
-        }),
-      });
-      const data = (await res.json()) as {
-        subtitles?: Record<string, SubtitlePublicInfo>;
-        message?: string;
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(data.error || 'Căutarea automată a subtitrărilor a eșuat.');
-      }
-      if (data.subtitles) {
-        setSubtitlesMap(data.subtitles);
-      }
-      showToast('success', data.message || 'Căutarea automată a subtitrărilor s-a încheiat.');
-    } catch (err) {
-      showToast('error', extractFriendlyError(err, 'Eroare la căutarea subtitrărilor.'));
-    } finally {
-      setBulkSearchingSubtitles(false);
-    }
-  };
-
   const handleSaveMovie = async (
     data: MovieFormData,
     subtitleOptions: MovieSubmitSubtitleOptions
@@ -303,61 +257,31 @@ function AdminAppInner() {
         successMsg = `Filmul „${data.title.trim()}” a fost adăugat în catalog.`;
       }
 
-      // Apply manual subtitle upload OR automatic Romanian subtitle search
-      if (data.slug) {
+      if (data.slug && subtitleOptions.manualSubtitleFile) {
         try {
           const token = await user.getIdToken();
-          if (subtitleOptions.manualSubtitleFile) {
-            const contentBase64 = await readFileAsBase64(subtitleOptions.manualSubtitleFile);
-            const upRes = await fetch('/api/admin/subtitles', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({
-                action: 'upload',
-                slug: data.slug,
-                filename: subtitleOptions.manualSubtitleFile.name,
-                language: 'ro',
-                contentBase64,
-              }),
-            });
-            if (upRes.ok) {
-              const upData = (await upRes.json()) as { subtitle?: SubtitlePublicInfo };
-              if (upData.subtitle) handleSubtitleUpdated(data.slug, upData.subtitle);
-              successMsg += ' Subtitrarea manuală a fost atașată.';
-            }
-          } else if (subtitleOptions.autoSearchSubtitle) {
-            const autoRes = await fetch('/api/admin/subtitles', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({
-                action: 'auto_fetch',
-                slug: data.slug,
-                title: data.title.trim(),
-                year: Number(data.year) || undefined,
-                tmdbId: data.tmdbId || undefined,
-              }),
-            });
-            if (autoRes.ok) {
-              const autoData = (await autoRes.json()) as {
-                status?: string;
-                subtitle?: SubtitlePublicInfo | null;
-              };
-              if (autoData.subtitle) {
-                handleSubtitleUpdated(data.slug, autoData.subtitle);
-                successMsg += ' Subtitrare RO găsită automat.';
-              } else {
-                successMsg += ' Nu s-a găsit subtitrare RO automat (poți încărca manual din listă).';
-              }
-            }
+          const contentBase64 = await readFileAsBase64(subtitleOptions.manualSubtitleFile);
+          const upRes = await fetch('/api/admin/subtitles', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              action: 'upload',
+              slug: data.slug,
+              filename: subtitleOptions.manualSubtitleFile.name,
+              language: 'ro',
+              contentBase64,
+            }),
+          });
+          if (upRes.ok) {
+            const upData = (await upRes.json()) as { subtitle?: SubtitlePublicInfo };
+            if (upData.subtitle) handleSubtitleUpdated(data.slug, upData.subtitle);
+            successMsg += ' Subtitrarea a fost atașată.';
           }
         } catch {
-          // Movie already saved cleanly; subtitle can be added from Catalog anytime
+          // Movie already saved cleanly; subtitle can be uploaded from Catalog anytime
         }
       }
 
@@ -602,11 +526,9 @@ function AdminAppInner() {
             <MovieDashboard
               movies={movies}
               subtitlesMap={subtitlesMap}
-              bulkSearchingSubtitles={bulkSearchingSubtitles}
               loading={moviesLoading}
               togglingId={togglingId}
               onRefresh={loadMovies}
-              onBulkSearchSubtitles={handleBulkSearchSubtitles}
               onManageSubtitle={setSubtitleMovie}
               onAddNew={openCreateForm}
               onEdit={openEditForm}
