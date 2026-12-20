@@ -294,9 +294,23 @@ export function HlsVideoPlayer({
         hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
-          backBufferLength: 90,
+          // Progressive Fetch streaming: decodes and plays the first video frames as soon as
+          // the first ~300 KB of a large (8-10 MB) .ts segment arrive instead of waiting 100%.
+          progressive: true,
+          startFragPrefetch: true,
+          autoStartLoad: true,
+          startPosition: 0,
+          maxBufferLength: 20,
+          maxMaxBufferLength: 45,
+          backBufferLength: 60,
+          maxBufferHole: 0.5,
+          nudgeOffset: 0.2,
+          nudgeMaxRetry: 5,
+          manifestLoadingTimeOut: 15_000,
           manifestLoadingMaxRetry: useProxy ? 1 : 2,
-          fragLoadingMaxRetry: 3,
+          fragLoadingTimeOut: 35_000,
+          fragLoadingMaxRetry: 4,
+          levelLoadingTimeOut: 15_000,
           levelLoadingMaxRetry: 2,
         });
         hlsRef.current = hls;
@@ -703,7 +717,7 @@ export function HlsVideoPlayer({
         ref={videoRef}
         poster={poster || undefined}
         playsInline
-        preload="metadata"
+        preload="auto"
         onClick={togglePlay}
         onDoubleClick={toggleFullscreen}
         aria-label={`Player video ${title}`}

@@ -7,8 +7,15 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const MAX_REDIRECTS = 3;
-const FETCH_TIMEOUT_MS = 15_000;
+const CONNECT_TIMEOUT_MS = 12_000;
 const ALLOWED_PORTS = new Set(['', '80', '443', '8080', '8443']);
+const DNS_CACHE_TTL_MS = 120_000;
+const MANIFEST_CACHE_TTL_MS = 30_000;
+const LEARNED_ORIGIN_TTL_MS = 60 * 60 * 1000;
+
+const validatedHostCache = new Map<string, number>();
+const manifestCache = new Map<string, { body: string; expiresAt: number }>();
+const learnedOriginCache = new Map<string, { origin: string; expiresAt: number }>();
 
 const BLOCKED_HOSTNAMES = new Set([
   'localhost',
@@ -96,6 +103,12 @@ async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
     return parsed;
   }
 
+  const now = Date.now();
+  const cachedExpiry = validatedHostCache.get(hostname);
+  if (cachedExpiry && cachedExpiry > now) {
+    return parsed;
+  }
+
   const records = await dns.lookup(hostname, { all: true });
   if (!records || records.length === 0) {
     throw new Error('Domeniul sursă nu a putut fi rezolvat.');
@@ -106,6 +119,11 @@ async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
       throw new Error('Adresa destinație rezolvă către o rețea privată nepermisă.');
     }
   }
+
+  if (validatedHostCache.size > 500) {
+    validatedHostCache.clear();
+  }
+  validatedHostCache.set(hostname, now + DNS_CACHE_TTL_MS);
 
   return parsed;
 }
@@ -151,11 +169,17 @@ const PLAYBACK_ORIGIN_BY_HOST: Record<string, string> = {
 
 function playbackHeadersFor(url: URL): Record<string, string> {
   const host = url.hostname.toLowerCase().replace(/^www\./, '');
-  const origin = PLAYBACK_ORIGIN_BY_HOST[host];
+  let origin = PLAYBACK_ORIGIN_BY_HOST[host];
+  if (!origin) {
+    const learned = learnedOriginCache.get(host);
+    if (learned && learned.expiresAt > Date.now()) {
+      origin = learned.origin;
+    }
+  }
   if (!origin) return {};
   return {
     Origin: origin,
-    Referer: `${origin}/`,
+    Referer: `${origin.replace(/\/$/, '')}/`,
   };
 }
 
@@ -177,13 +201,22 @@ async function fetchWithSafeRedirects(
       headers.Range = rangeHeader;
     }
 
-    const res = await fetch(currentUrl.toString(), {
-      method: 'GET',
-      headers,
-      redirect: 'manual',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
+    // Timeout ONLY covers connection + response headers; cleared immediately once headers arrive
+    // so large 10 MB+ .ts video segments are never aborted mid-stream.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetch(currentUrl.toString(), {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location');
@@ -215,7 +248,7 @@ function isLikelyManifest(url: URL, contentType: string): boolean {
 
 export async function GET(req: NextRequest) {
   const clientIp = extractClientIp(req);
-  const rl = checkRateLimit('hls-proxy', clientIp, 240, 60_000);
+  const rl = checkRateLimit('hls-proxy', clientIp, 360, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: 'Prea multe cereri către proxy. Încearcă din nou în câteva secunde.' },
@@ -247,6 +280,22 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // Fast-path cached rewritten .m3u8 manifest for instant player startup
+  const cacheKey = targetUrl.toString();
+  if (isLikelyManifest(targetUrl, '')) {
+    const cachedManifest = manifestCache.get(cacheKey);
+    if (cachedManifest && cachedManifest.expiresAt > Date.now()) {
+      return new NextResponse(cachedManifest.body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+          'Cache-Control': 'public, max-age=30',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+  }
+
   try {
     const rangeHeader = req.headers.get('range');
     const playbackHeaders = playbackHeadersFor(targetUrl);
@@ -257,6 +306,12 @@ export async function GET(req: NextRequest) {
       const allowedOrigin = res.headers.get('access-control-allow-origin') || '';
       if (allowedOrigin.startsWith('https://') && allowedOrigin !== '*') {
         await res.body?.cancel().catch(() => undefined);
+        const host = targetUrl.hostname.toLowerCase().replace(/^www\./, '');
+        if (learnedOriginCache.size > 200) learnedOriginCache.clear();
+        learnedOriginCache.set(host, {
+          origin: allowedOrigin,
+          expiresAt: Date.now() + LEARNED_ORIGIN_TTL_MS,
+        });
         const retryHeaders = {
           Origin: allowedOrigin,
           Referer: `${allowedOrigin.replace(/\/$/, '')}/`,
@@ -313,11 +368,16 @@ export async function GET(req: NextRequest) {
       }
 
       const rewritten = rewriteM3u8Manifest(text, finalUrl.toString());
+      if (manifestCache.size > 100) manifestCache.clear();
+      manifestCache.set(cacheKey, {
+        body: rewritten,
+        expiresAt: Date.now() + MANIFEST_CACHE_TTL_MS,
+      });
       return new NextResponse(rewritten, {
         status: 200,
         headers: {
           'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'public, max-age=30',
           'X-Content-Type-Options': 'nosniff',
         },
       });
@@ -334,10 +394,14 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // Stream video/audio/subtitle/key segments directly
+    // Stream video/audio/subtitle/key segments directly with browser cache for immutable .ts/.m4s
+    const isImmutableSegment = /\.(ts|m4s|mp4|aac|vtt)(\?|$)/i.test(finalUrl.pathname);
     const outHeaders = new Headers();
     outHeaders.set('Content-Type', contentType || 'application/octet-stream');
-    outHeaders.set('Cache-Control', 'no-store');
+    outHeaders.set(
+      'Cache-Control',
+      isImmutableSegment ? 'public, max-age=3600, immutable' : 'no-store'
+    );
     outHeaders.set('X-Content-Type-Options', 'nosniff');
 
     const contentLength = res.headers.get('content-length');
