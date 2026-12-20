@@ -24,7 +24,7 @@ import {
   type MovieFormData,
   type ValidationErrors,
 } from '@/lib/movieTypes';
-import type { SubtitlePublicInfo } from '@/lib/subtitleStore';
+import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
 import { PosterThumbnail } from './PosterThumbnail';
 
 export interface MovieSubmitSubtitleOptions {

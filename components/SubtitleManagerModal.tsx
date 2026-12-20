@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { auth } from '@/lib/firebase';
 import type { Movie } from '@/lib/movieTypes';
-import type { RemoteSubtitleCandidate, SubtitlePublicInfo } from '@/lib/subtitleStore';
+import type { RemoteSubtitleCandidate, SubtitlePublicInfo } from '@/lib/subtitleTypes';
 
 interface SubtitleManagerModalProps {
   movie: Movie | null;

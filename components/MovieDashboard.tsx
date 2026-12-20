@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Movie, MovieStatus } from '@/lib/movieTypes';
-import type { SubtitlePublicInfo } from '@/lib/subtitleStore';
+import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
 import { PosterThumbnail } from './PosterThumbnail';
 
 type StatusFilter = 'toate' | MovieStatus;

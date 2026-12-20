@@ -25,7 +25,7 @@ import {
   updateMovie,
 } from '@/lib/movieService';
 import type { Movie, MovieFormData } from '@/lib/movieTypes';
-import type { SubtitlePublicInfo } from '@/lib/subtitleStore';
+import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
 import { AccessDeniedScreen } from './AccessDeniedScreen';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
