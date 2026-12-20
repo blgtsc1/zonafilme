@@ -4,8 +4,6 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
-  CheckCircle2,
-  Download,
   ExternalLink,
   Loader2,
   Save,
@@ -22,7 +20,6 @@ import {
   type MovieFormData,
   type ValidationErrors,
 } from '@/lib/movieTypes';
-import { auth } from '@/lib/firebase';
 import { PosterThumbnail } from './PosterThumbnail';
 
 interface MovieFormProps {
@@ -31,20 +28,6 @@ interface MovieFormProps {
   serverError: string | null;
   onCancel: () => void;
   onSubmit: (data: MovieFormData) => Promise<void>;
-}
-
-interface TmdbPayload {
-  tmdbId: string;
-  title: string;
-  year: number;
-  genres: string[];
-  duration: number;
-  description: string;
-  cast: string;
-  posterUrl: string;
-  trailerUrl: string;
-  rating: number;
-  error?: string;
 }
 
 export function MovieForm({
@@ -60,14 +43,6 @@ export function MovieForm({
     initialMovie ? movieToFormData(initialMovie) : createEmptyMovieForm()
   );
   const [errors, setErrors] = useState<ValidationErrors>({});
-
-  // TMDB import state
-  const [tmdbInput, setTmdbInput] = useState(initialMovie?.tmdbId || '');
-  const [tmdbLoading, setTmdbLoading] = useState(false);
-  const [tmdbFeedback, setTmdbFeedback] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
 
   const computedSlug = useMemo(() => generateSlug(form.title), [form.title]);
 
@@ -111,62 +86,6 @@ export function MovieForm({
     });
   };
 
-  const handleTmdbAutoFill = async () => {
-    setTmdbFeedback(null);
-    const cleaned = tmdbInput.trim();
-    if (!cleaned) {
-      setTmdbFeedback({
-        type: 'error',
-        message: 'Introdu un link TMDB (ex: https://www.themoviedb.org/movie/27205) sau un ID numeric.',
-      });
-      return;
-    }
-
-    setTmdbLoading(true);
-    try {
-      const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-      const res = await fetch(`/api/tmdb?input=${encodeURIComponent(cleaned)}`, {
-        headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
-      });
-      const data = (await res.json()) as TmdbPayload;
-
-      if (!res.ok || data.error) {
-        setTmdbFeedback({
-          type: 'error',
-          message: data.error || 'Nu s-au putut prelua datele din TMDB.',
-        });
-        return;
-      }
-
-      setForm((prev) => ({
-        ...prev,
-        title: data.title || prev.title,
-        slug: generateSlug(data.title || prev.title),
-        year: data.year ? String(data.year) : prev.year,
-        genres: data.genres.length > 0 ? data.genres : prev.genres,
-        duration: data.duration > 0 ? String(data.duration) : prev.duration,
-        description: data.description || prev.description,
-        cast: data.cast || prev.cast,
-        posterUrl: data.posterUrl || prev.posterUrl,
-        trailerUrl: data.trailerUrl || prev.trailerUrl,
-        rating: data.rating > 0 ? String(data.rating) : prev.rating,
-        tmdbId: data.tmdbId || prev.tmdbId,
-      }));
-      setErrors({});
-      setTmdbFeedback({
-        type: 'success',
-        message: `Datele pentru „${data.title}” au fost completate automat din TMDB. Poți edita orice câmp înainte de salvare.`,
-      });
-    } catch {
-      setTmdbFeedback({
-        type: 'error',
-        message: 'Eroare de conexiune la serviciul TMDB. Încearcă din nou.',
-      });
-    } finally {
-      setTmdbLoading(false);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validationErrors = validateMovieForm(form);
@@ -190,79 +109,10 @@ export function MovieForm({
             {isEditing ? `Editează „${initialMovie?.title}”` : 'Adaugă film nou'}
           </h2>
           <p className="mt-1 text-sm text-zinc-400">
-            Completează manual câmpurile sau importă detaliile direct din TMDB.
+            Completează titlul, linkul video (.m3u8 / .mp4 / embed) și detaliile filmului.
           </p>
         </div>
       </div>
-
-      {/* TMDB Auto-Fill Bar */}
-      <section
-        aria-label="Completare automată TMDB"
-        className="bg-[#111318] border border-white/[0.08] rounded-xl p-5 space-y-3"
-      >
-        <div className="flex flex-col md:flex-row md:items-end gap-3">
-          <div className="flex-1">
-            <label
-              htmlFor="tmdb-input"
-              className="block text-sm font-medium text-zinc-200 mb-1.5"
-            >
-              Link TMDB sau ID TMDB
-            </label>
-            <input
-              id="tmdb-input"
-              type="text"
-              value={tmdbInput}
-              onChange={(e) => setTmdbInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleTmdbAutoFill();
-                }
-              }}
-              disabled={tmdbLoading || saving}
-              placeholder="ex: https://www.themoviedb.org/movie/27205-inception sau 27205"
-              className="w-full h-10 px-3.5 bg-[#171A21] border border-white/[0.08] rounded-lg text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/60 focus:border-rose-500/60 transition-colors"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={handleTmdbAutoFill}
-            disabled={tmdbLoading || saving}
-            className="h-10 px-4 inline-flex items-center justify-center gap-2 text-sm font-medium text-zinc-100 bg-[#1D212B] hover:bg-[#262B38] border border-white/[0.1] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-          >
-            {tmdbLoading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Se preia din TMDB...
-              </>
-            ) : (
-              <>
-                <Download className="w-4 h-4 text-rose-400" />
-                Completează automat
-              </>
-            )}
-          </button>
-        </div>
-
-        {tmdbFeedback && (
-          <div
-            role="status"
-            className={`flex items-start gap-2.5 rounded-lg px-3.5 py-2.5 text-sm border ${
-              tmdbFeedback.type === 'success'
-                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
-                : 'bg-rose-500/10 border-rose-500/25 text-rose-200'
-            }`}
-          >
-            {tmdbFeedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-            )}
-            <span className="leading-snug">{tmdbFeedback.message}</span>
-          </div>
-        )}
-      </section>
 
       {/* Server-side or uniqueness save error */}
       {serverError && (
@@ -304,6 +154,41 @@ export function MovieForm({
                 {computedSlug || 'se-genereaza-din-titlu'}
               </code>
             </p>
+          </div>
+
+          {/* Primary Watch URL right below Title */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label htmlFor="movie-watch" className="block text-sm font-medium text-zinc-200">
+                Link de vizionare (.m3u8 / .mp4 / embed)
+              </label>
+              {form.watchUrl.trim() && isValidHttpUrl(form.watchUrl) && (
+                <a
+                  href={form.watchUrl.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
+                >
+                  Testează
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+            <input
+              id="movie-watch"
+              type="url"
+              maxLength={MOVIE_CONSTRAINTS.URL_MAX}
+              value={form.watchUrl}
+              onChange={(e) => updateField('watchUrl', e.target.value)}
+              placeholder="https://exemplu.vip/139141/139141.m3u8"
+              className={`w-full h-10 px-3.5 bg-[#171A21] border rounded-lg text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/60 transition-colors ${
+                errors.watchUrl ? 'border-rose-500/60' : 'border-white/[0.08]'
+              }`}
+            />
+            <p className="mt-1.5 text-xs text-zinc-500">
+              Suportă direct fluxuri HLS (.m3u8), fișiere video (.mp4 / .webm) sau linkuri embed.
+            </p>
+            {errors.watchUrl && <p className="mt-1 text-xs text-rose-400">{errors.watchUrl}</p>}
           </div>
 
           {/* Year, Duration, Rating row */}
@@ -510,40 +395,6 @@ export function MovieForm({
               {errors.trailerUrl && (
                 <p className="mt-1 text-xs text-rose-400">{errors.trailerUrl}</p>
               )}
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="movie-watch" className="block text-sm font-medium text-zinc-300">
-                  Link de vizionare
-                </label>
-                {form.watchUrl.trim() && isValidHttpUrl(form.watchUrl) && (
-                  <a
-                    href={form.watchUrl.trim()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
-                  >
-                    Testează
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-              </div>
-              <input
-                id="movie-watch"
-                type="url"
-                maxLength={MOVIE_CONSTRAINTS.URL_MAX}
-                value={form.watchUrl}
-                onChange={(e) => updateField('watchUrl', e.target.value)}
-                placeholder="https://exemplu.vip/139141/139141.m3u8"
-                className={`w-full h-10 px-3.5 bg-[#171A21] border rounded-lg text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/60 transition-colors ${
-                  errors.watchUrl ? 'border-rose-500/60' : 'border-white/[0.08]'
-                }`}
-              />
-              <p className="mt-1.5 text-xs text-zinc-500">
-                Suportă direct fluxuri HLS (.m3u8), fișiere video (.mp4 / .webm) sau linkuri embed.
-              </p>
-              {errors.watchUrl && <p className="mt-1 text-xs text-rose-400">{errors.watchUrl}</p>}
             </div>
           </div>
         </div>
