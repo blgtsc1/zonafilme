@@ -155,11 +155,17 @@ function mapGenres(genreText?: string, genresArray?: string[], group?: string): 
     const clean = token.trim();
     if (!clean) continue;
     const norm = normalizeAscii(clean);
-    const mapped = GENRE_LOOKUP.get(norm) || GENRE_ALIASES[norm];
-    if (mapped) {
-      result.add(mapped);
-    } else if (clean.length <= 40 && !/^(filme|filme online|vod|altele)$/i.test(clean)) {
-      result.add(clean);
+    const exact = GENRE_LOOKUP.get(norm) || GENRE_ALIASES[norm];
+    if (exact) {
+      result.add(exact);
+      continue;
+    }
+    // Also extract recognized genres from space-separated strings (e.g. "Comedie Craciun Fantezie")
+    // while ignoring stray movie titles or invalid tags
+    for (const word of norm.split(/[\s-]+/)) {
+      if (!word) continue;
+      const wordMatch = GENRE_LOOKUP.get(word) || GENRE_ALIASES[word];
+      if (wordMatch) result.add(wordMatch);
     }
   }
 

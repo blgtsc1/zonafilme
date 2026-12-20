@@ -16,6 +16,40 @@ import {
   Youtube,
 } from 'lucide-react';
 import { MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
+
+function normalizeGenreText(value: string): string {
+  return value
+    .replace(/[ăâĂÂ]/g, 'a')
+    .replace(/[îÎ]/g, 'i')
+    .replace(/[șşȘŞ]/g, 's')
+    .replace(/[țţȚŢ]/g, 't')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+const CANONICAL_GENRE_MATCHERS = MOVIE_GENRES.map((genre) => ({
+  genre,
+  norm: normalizeGenreText(genre),
+}));
+
+function extractCanonicalGenres(rawGenres: string[]): string[] {
+  const matched = new Set<string>();
+  for (const raw of rawGenres) {
+    const norm = normalizeGenreText(raw);
+    if (!norm) continue;
+    for (const item of CANONICAL_GENRE_MATCHERS) {
+      if (
+        norm === item.norm ||
+        norm.split(/[\s,/|·•-]+/).includes(item.norm)
+      ) {
+        matched.add(item.genre);
+      }
+    }
+  }
+  return Array.from(matched);
+}
 import { fetchPublishedMovies, isSafeExternalUrl } from '@/lib/publicMovieService';
 import { ErrorBoundary } from './ErrorBoundary';
 import { MovieDetailView } from './MovieDetailView';
@@ -70,27 +104,20 @@ function PublicStorefrontInner() {
     };
   }, []);
 
-  // Build category list: "Toate" + standard Romanian genres + any custom genres present in movies
+  // Build category list strictly from populated canonical genres (no empty tabs, garbage tags, or scrollbar)
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
     for (const movie of movies) {
-      for (const genre of movie.genres) {
+      for (const genre of extractCanonicalGenres(movie.genres)) {
         counts.set(genre, (counts.get(genre) || 0) + 1);
       }
     }
 
-    const ordered = new Set<string>(MOVIE_GENRES);
-    for (const genre of counts.keys()) {
-      ordered.add(genre);
-    }
+    const populated = Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ro'));
 
-    return [
-      { name: 'Toate', count: movies.length },
-      ...Array.from(ordered).map((name) => ({
-        name,
-        count: counts.get(name) || 0,
-      })),
-    ];
+    return [{ name: 'Toate', count: movies.length }, ...populated];
   }, [movies]);
 
   // Rotating spotlight bar state
@@ -129,7 +156,10 @@ function PublicStorefrontInner() {
   const filteredMovies = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = movies.filter((movie) => {
-      if (activeCategory !== 'Toate' && !movie.genres.includes(activeCategory)) {
+      if (
+        activeCategory !== 'Toate' &&
+        !extractCanonicalGenres(movie.genres).includes(activeCategory)
+      ) {
         return false;
       }
       if (!q) return true;
@@ -549,7 +579,7 @@ function PublicStorefrontInner() {
               <div
                 role="tablist"
                 aria-label="Categorii filme"
-                className="flex items-center gap-2 overflow-x-auto pb-2"
+                className="flex flex-wrap items-center gap-2"
               >
                 {categories.map((cat) => {
                   const isActive = activeCategory === cat.name;
