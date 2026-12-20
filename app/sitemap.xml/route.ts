@@ -1,0 +1,44 @@
+import { NextResponse } from 'next/server';
+import { escapeXml, fetchPublicCatalogServer, SITE_URL } from '@/lib/serverCatalog';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const { movies } = await fetchPublicCatalogServer();
+  const today = new Date().toISOString().slice(0, 10);
+
+  const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
+    { loc: `${SITE_URL}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
+    { loc: `${SITE_URL}/llms.txt`, lastmod: today, changefreq: 'daily', priority: '0.8' },
+    { loc: `${SITE_URL}/rss.xml`, lastmod: today, changefreq: 'daily', priority: '0.7' },
+  ];
+
+  for (const movie of movies.slice(0, 200)) {
+    const lastmod = movie.updatedAtIso ? movie.updatedAtIso.slice(0, 10) : today;
+    entries.push({
+      loc: `${SITE_URL}/film/${encodeURIComponent(movie.slug)}`,
+      lastmod,
+      changefreq: 'weekly',
+      priority: '0.8',
+    });
+  }
+
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...entries.map(
+      (e) =>
+        `  <url>\n    <loc>${escapeXml(e.loc)}</loc>\n    <lastmod>${escapeXml(e.lastmod)}</lastmod>\n    <changefreq>${e.changefreq}</changefreq>\n    <priority>${e.priority}</priority>\n  </url>`
+    ),
+    '</urlset>',
+  ].join('\n');
+
+  return new NextResponse(xml, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=1800',
+    },
+  });
+}

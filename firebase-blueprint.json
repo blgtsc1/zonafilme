@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "Movie": {
+      "title": "Movie",
+      "description": "Un film din catalogul ZonaFilme administrat prin panoul de administrare.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Titlul filmului.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "slug": {
+          "type": "string",
+          "description": "Identificator URL unic generat automat din titlu.",
+          "minLength": 1,
+          "maxLength": 220,
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "year": {
+          "type": "number",
+          "description": "Anul lansării filmului (1888–2100)."
+        },
+        "genres": {
+          "type": "array",
+          "description": "Lista de genuri ale filmului (maxim 10)."
+        },
+        "duration": {
+          "type": "number",
+          "description": "Durata filmului în minute (0–1000)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Sinopsisul sau descrierea filmului.",
+          "maxLength": 5000
+        },
+        "cast": {
+          "type": "string",
+          "description": "Distribuția principală separată prin virgulă.",
+          "maxLength": 1000
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "Link URL către imaginea poster.",
+          "maxLength": 1000,
+          "pattern": "^(|https?://.+)$"
+        },
+        "trailerUrl": {
+          "type": "string",
+          "description": "Link URL YouTube pentru trailer.",
+          "maxLength": 1000,
+          "pattern": "^(|https?://.+)$"
+        },
+        "watchUrl": {
+          "type": "string",
+          "description": "Link URL de vizionare.",
+          "maxLength": 1000,
+          "pattern": "^(|https?://.+)$"
+        },
+        "rating": {
+          "type": "number",
+          "description": "Nota filmului pe scala 0–10."
+        },
+        "status": {
+          "type": "string",
+          "description": "Starea de publicare a filmului.",
+          "enum": ["publicat", "ciorna"]
+        },
+        "tmdbId": {
+          "type": "string",
+          "description": "ID-ul opțional al filmului pe TMDB.",
+          "maxLength": 32,
+          "pattern": "^[0-9]*$"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID-ul administratorului care a creat înregistrarea.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data și ora creării (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data și ora ultimei actualizări (server timestamp)."
+        }
+      },
+      "required": [
+        "title",
+        "slug",
+        "year",
+        "genres",
+        "duration",
+        "description",
+        "cast",
+        "posterUrl",
+        "trailerUrl",
+        "watchUrl",
+        "rating",
+        "status",
+        "tmdbId",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Înregistrare de autorizare pentru administratorii ZonaFilme, indexată după UID.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "description": "Rolul administratorului.",
+          "enum": ["admin"]
+        },
+        "note": {
+          "type": "string",
+          "description": "Notă opțională de identificare.",
+          "maxLength": 200
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/movies/{movieId}": {
+      "schema": {
+        "$ref": "#/entities/Movie"
+      },
+      "description": "Colecția principală de filme ZonaFilme. Citire publică doar pentru status='publicat', acces complet și scriere exclusiv pentru admin."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/Admin"
+      },
+      "description": "Lista UID-urilor autorizate ca administratori (doar citire pentru posesorul UID-ului sau admin; scriere blocată din client)."
+    }
+  }
+}

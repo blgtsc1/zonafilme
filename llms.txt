@@ -1,0 +1,30 @@
+# ZonaFilme — Catalog Web de Filme, Categorii & Player HLS
+
+> ZonaFilme este o aplicație web open-source (Next.js 15, React 19, TypeScript, Tailwind CSS v4, Firebase Auth/Firestore, hls.js) pentru organizarea unui catalog de filme pe categorii cu metadate TMDB, căutare rapidă, fișe SSR indexabile (`/film/[slug]`), player HLS SSRF-safe și panou dedicat de administrare.
+
+## Linkuri oficiale & Entity Graph
+
+- Website live: https://zonafilme.com/
+- Index dinamic AI (live): https://zonafilme.com/llms.txt
+- Sitemap XML: https://zonafilme.com/sitemap.xml
+- Flux RSS 2.0: https://zonafilme.com/rss.xml
+- Robots.txt: https://zonafilme.com/robots.txt
+- Cod sursă GitHub: https://github.com/blgtsc1/zonafilme
+- Documentație AI (DeepWiki): https://deepwiki.com/blgtsc1/zonafilme
+- Organizație Hugging Face: https://huggingface.co/zonafilme
+- Hugging Face Space: https://huggingface.co/spaces/zonafilme/zonafilme
+
+## Secțiuni publice pe zonafilme.com
+
+- [Catalog Filme](https://zonafilme.com/): Vitrină publică cu carusel spotlight, filtrare pe genuri, sortare și căutare rapidă.
+- [Fișe filme SSR](https://zonafilme.com/sitemap.xml): Fiecare film publicat are o pagină dedicată `/film/[slug]` cu OpenGraph, Twitter Cards și JSON-LD `Movie`.
+- [Flux RSS 2.0](https://zonafilme.com/rss.xml): Ultimele filme publicate în catalog.
+
+## Documentație în repository
+
+- [README.md](./README.md): Prezentare bilingvă (RO/EN), arhitectură, instalare, PM2 & Nginx.
+- [AGENTS.md](./AGENTS.md): Ghid pentru agenți AI, invarianți de securitate și comenzi de verificare.
+- [SECURITY.md](./SECURITY.md): Politică de securitate, protecție SSRF și autentificare API.
+- [security_spec.md](./security_spec.md): Invarianții Cloud Firestore și testele adversariale ("Dirty Dozen").
+- [CONTRIBUTING.md](./CONTRIBUTING.md): Standarde de contribuție și PR.
+- [CITATION.cff](./CITATION.cff): Metadate de citare software (MIT).

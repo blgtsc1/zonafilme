@@ -1,0 +1,253 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { checkRateLimit, extractClientIp, requireAdminOrSecret } from '@/lib/serverAuth';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const TMDB_BASE = 'https://api.themoviedb.org/3';
+const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
+
+// Map TMDB genre IDs to clean Romanian genre labels used in ZonaFilme
+const TMDB_GENRE_MAP: Record<number, string> = {
+  28: 'Acțiune',
+  12: 'Aventură',
+  16: 'Animație',
+  35: 'Comedie',
+  80: 'Crimă',
+  99: 'Documentar',
+  18: 'Dramă',
+  10751: 'Familie',
+  14: 'Fantezie',
+  36: 'Istoric',
+  27: 'Horror',
+  10402: 'Muzical',
+  9648: 'Mister',
+  10749: 'Romantic',
+  878: 'SF',
+  10770: 'Film TV',
+  53: 'Thriller',
+  10752: 'Război',
+  37: 'Western',
+};
+
+function extractTmdbId(rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  // Direct numeric ID
+  if (/^\d+$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  // TMDB URL formats:
+  // https://www.themoviedb.org/movie/27205-inception
+  // https://www.themoviedb.org/movie/27205
+  // https://themoviedb.org/movie/27205?language=ro-RO
+  const match = trimmed.match(/themoviedb\.org\/movie\/(\d+)/i);
+  if (match && match[1]) {
+    return match[1];
+  }
+
+  return null;
+}
+
+interface TmdbVideo {
+  key?: string;
+  site?: string;
+  type?: string;
+  official?: boolean;
+}
+
+interface TmdbCastMember {
+  name?: string;
+}
+
+interface TmdbGenre {
+  id: number;
+  name: string;
+}
+
+interface TmdbMovieResponse {
+  id: number;
+  title?: string;
+  original_title?: string;
+  release_date?: string;
+  runtime?: number | null;
+  overview?: string;
+  poster_path?: string | null;
+  vote_average?: number;
+  genres?: TmdbGenre[];
+  credits?: {
+    cast?: TmdbCastMember[];
+  };
+  videos?: {
+    results?: TmdbVideo[];
+  };
+}
+
+async function fetchTmdb(path: string, apiKey: string): Promise<Response> {
+  const isBearerToken = apiKey.startsWith('eyJ') && apiKey.length > 60;
+  const separator = path.includes('?') ? '&' : '?';
+  const url = isBearerToken
+    ? `${TMDB_BASE}${path}`
+    : `${TMDB_BASE}${path}${separator}api_key=${encodeURIComponent(apiKey)}`;
+
+  const headers: HeadersInit = {
+    Accept: 'application/json',
+  };
+  if (isBearerToken) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  return fetch(url, { headers, cache: 'no-store' });
+}
+
+function pickYouTubeTrailer(videos?: TmdbVideo[]): string {
+  if (!videos || videos.length === 0) return '';
+  const youtubeVideos = videos.filter(
+    (v) => v.site?.toLowerCase() === 'youtube' && typeof v.key === 'string' && v.key.length > 0
+  );
+  if (youtubeVideos.length === 0) return '';
+
+  const preferred =
+    youtubeVideos.find((v) => v.type === 'Trailer' && v.official) ||
+    youtubeVideos.find((v) => v.type === 'Trailer') ||
+    youtubeVideos.find((v) => v.type === 'Teaser') ||
+    youtubeVideos[0];
+
+  return preferred?.key ? `https://www.youtube.com/watch?v=${preferred.key}` : '';
+}
+
+export async function GET(req: NextRequest) {
+  const clientIp = extractClientIp(req);
+  const rl = checkRateLimit('tmdb', clientIp, 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Prea multe cereri către TMDB. Încearcă din nou în câteva secunde.' },
+      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+    );
+  }
+
+  const authCheck = await requireAdminOrSecret(req);
+  if (!authCheck.authorized) {
+    return NextResponse.json(
+      { error: authCheck.error || 'Acces neautorizat.' },
+      { status: authCheck.status }
+    );
+  }
+
+  const apiKey = process.env.TMDB_API_KEY || process.env.VITE_TMDB_API_KEY || '';
+  if (!apiKey || apiKey === 'CHEIA_TA_TMDB') {
+    return NextResponse.json(
+      {
+        error:
+          'Cheia TMDB lipsește. Configurează variabila de mediu TMDB_API_KEY (sau VITE_TMDB_API_KEY) în setările serverului / .env.local.',
+      },
+      { status: 500 }
+    );
+  }
+
+  const input = req.nextUrl.searchParams.get('input') || '';
+  const tmdbId = extractTmdbId(input);
+
+  if (!tmdbId) {
+    return NextResponse.json(
+      {
+        error:
+          'Link sau ID TMDB invalid. Introdu un ID numeric (ex: 27205) sau un link valid (ex: https://www.themoviedb.org/movie/27205-inception).',
+      },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const roRes = await fetchTmdb(
+      `/movie/${tmdbId}?language=ro-RO&append_to_response=credits,videos`,
+      apiKey
+    );
+
+    if (roRes.status === 401) {
+      return NextResponse.json(
+        { error: 'Cheia API TMDB este invalidă sau expirată.' },
+        { status: 401 }
+      );
+    }
+
+    if (roRes.status === 404) {
+      return NextResponse.json(
+        { error: `Nu a fost găsit niciun film pe TMDB cu ID-ul ${tmdbId}.` },
+        { status: 404 }
+      );
+    }
+
+    if (!roRes.ok) {
+      return NextResponse.json(
+        { error: `Eroare la comunicarea cu TMDB (cod ${roRes.status}).` },
+        { status: 502 }
+      );
+    }
+
+    const roData = (await roRes.json()) as TmdbMovieResponse;
+
+    let overview = roData.overview?.trim() || '';
+    let trailerUrl = pickYouTubeTrailer(roData.videos?.results);
+
+    // Fallback to English for overview or trailer if missing in Romanian
+    if (!overview || !trailerUrl) {
+      const enRes = await fetchTmdb(
+        `/movie/${tmdbId}?language=en-US&append_to_response=videos`,
+        apiKey
+      );
+      if (enRes.ok) {
+        const enData = (await enRes.json()) as TmdbMovieResponse;
+        if (!overview && enData.overview?.trim()) {
+          overview = enData.overview.trim();
+        }
+        if (!trailerUrl) {
+          trailerUrl = pickYouTubeTrailer(enData.videos?.results);
+        }
+      }
+    }
+
+    const yearStr = roData.release_date?.slice(0, 4) || '';
+    const parsedYear = /^\d{4}$/.test(yearStr) ? Number(yearStr) : new Date().getFullYear();
+
+    const genres = Array.from(
+      new Set(
+        (roData.genres || [])
+          .map((g) => TMDB_GENRE_MAP[g.id] || g.name)
+          .filter((name): name is string => Boolean(name && name.trim()))
+      )
+    ).slice(0, 10);
+
+    const cast = (roData.credits?.cast || [])
+      .slice(0, 8)
+      .map((member) => member.name?.trim())
+      .filter((name): name is string => Boolean(name))
+      .join(', ');
+
+    const rating =
+      typeof roData.vote_average === 'number'
+        ? Math.round(roData.vote_average * 10) / 10
+        : 0;
+
+    return NextResponse.json({
+      tmdbId: String(roData.id),
+      title: (roData.title || roData.original_title || '').slice(0, 200),
+      year: parsedYear,
+      genres,
+      duration: typeof roData.runtime === 'number' && roData.runtime > 0 ? Math.min(roData.runtime, 1000) : 0,
+      description: overview.slice(0, 5000),
+      cast: cast.slice(0, 1000),
+      posterUrl: roData.poster_path ? `${TMDB_IMAGE_BASE}${roData.poster_path}` : '',
+      trailerUrl,
+      rating: Math.max(0, Math.min(10, rating)),
+    });
+  } catch (err) {
+    console.error('TMDB fetch error:', err);
+    return NextResponse.json(
+      { error: 'Eroare de rețea la preluarea datelor din TMDB. Încearcă din nou.' },
+      { status: 500 }
+    );
+  }
+}

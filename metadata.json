@@ -1,0 +1,6 @@
+{
+  "name": "ZonaFilme Admin",
+  "description": "Panou de administrare securizat cu temă întunecată pentru gestionarea catalogului de filme ZonaFilme.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

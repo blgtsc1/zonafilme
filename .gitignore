@@ -1,0 +1,38 @@
+# Dependencies & builds
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Environment & secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+firebase-applet-config.json
+*service-account*.json
+*.pem
+*.key
+ecosystem.config.*
+
+# Runtime data, caches, backups & archives
+data/
+uploads/
+logs/
+tmp/
+.tmp/
+.cache/
+*.log
+*.bak
+*.bak-*
+*.zip
+*.tar.gz
+*.tgz
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.aistudio/

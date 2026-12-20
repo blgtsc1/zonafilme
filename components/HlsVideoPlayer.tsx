@@ -1,0 +1,774 @@
+'use client';
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Hls from 'hls.js';
+import {
+  AlertCircle,
+  Loader2,
+  Maximize,
+  Minimize,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  RotateCw,
+  Settings,
+  Subtitles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+
+interface HlsVideoPlayerProps {
+  src: string;
+  poster?: string;
+  title: string;
+  sourceType: 'hls' | 'video';
+}
+
+interface QualityLevel {
+  index: number;
+  label: string;
+  height: number;
+}
+
+interface SubtitleOption {
+  index: number;
+  label: string;
+}
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00';
+  const total = Math.floor(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function HlsVideoPlayer({ src, poster, title, sourceType }: HlsVideoPlayerProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const hideControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(true);
+  const [hasStarted, setHasStarted] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showControls, setShowControls] = useState(true);
+
+  const [qualities, setQualities] = useState<QualityLevel[]>([]);
+  const [activeQuality, setActiveQuality] = useState<number>(-1); // -1 = Auto
+  const [subtitles, setSubtitles] = useState<SubtitleOption[]>([]);
+  const [activeSubtitle, setActiveSubtitle] = useState<number>(-1); // -1 = Off
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [openMenu, setOpenMenu] = useState<'none' | 'settings' | 'subtitles'>('none');
+
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorHint, setErrorHint] = useState<string | null>(null);
+  // External .m3u8 hosts (filmm.link and similar) send a locked CORS origin, so the
+  // browser cannot load them directly. Start those through the same-origin proxy.
+  const [useProxy, setUseProxy] = useState(sourceType === 'hls');
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const effectiveSrc = useProxy
+    ? `/api/hls-proxy?url=${encodeURIComponent(src)}`
+    : src;
+
+  // HLS goes through /api/hls-proxy (CORS). Direct files try the URL first, then the proxy.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !src) return;
+
+    let destroyed = false;
+    let hls: Hls | null = null;
+
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
+    const diagnoseProxyFailure = async () => {
+      try {
+        const res = await fetch(`/api/hls-proxy?url=${encodeURIComponent(src)}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) {
+          const data = (await res.json().catch(() => null)) as {
+            error?: string;
+            restrictedOrigin?: string | null;
+            isCloudflare?: boolean;
+          } | null;
+          if (!destroyed && data?.error) {
+            setErrorMessage(data.error);
+            if (data.restrictedOrigin || data.isCloudflare) {
+              setErrorHint(
+                'Acest link nu poate fi redat pe alt site deoarece este protejat anti-hotlink. Folosește un link .m3u8 propriu/public, un fișier .mp4 sau un link de tip embed (iframe) al serverului.'
+              );
+            } else {
+              setErrorHint(
+                'Verifică în Panoul Admin dacă linkul de vizionare este încă activ sau încearcă o altă sursă.'
+              );
+            }
+            return;
+          }
+        }
+      } catch {
+        // fallback message below
+      }
+
+      if (!destroyed) {
+        setErrorMessage(
+          'Nu s-a putut încărca fluxul video nici direct, nici prin proxy-ul serverului.'
+        );
+        setErrorHint(
+          'Linkul poate fi expirat, protejat anti-hotlink de domeniul original sau inaccesibil.'
+        );
+      }
+    };
+
+    const handleNativeError = () => {
+      if (destroyed) return;
+      if (!useProxy) {
+        setUseProxy(true);
+        return;
+      }
+      setIsBuffering(false);
+      diagnoseProxyFailure();
+    };
+
+    if (sourceType === 'hls') {
+      if (Hls.isSupported()) {
+        hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: false,
+          backBufferLength: 90,
+          manifestLoadingMaxRetry: useProxy ? 1 : 2,
+          fragLoadingMaxRetry: 3,
+          levelLoadingMaxRetry: 2,
+        });
+        hlsRef.current = hls;
+
+        hls.loadSource(effectiveSrc);
+        hls.attachMedia(video);
+
+        hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+          if (destroyed) return;
+          setErrorMessage(null);
+          setErrorHint(null);
+          setIsBuffering(false);
+
+          const seenHeights = new Set<number>();
+          const parsedLevels: QualityLevel[] = [];
+          data.levels.forEach((lvl, idx) => {
+            const h = lvl.height || 0;
+            if (h > 0 && !seenHeights.has(h)) {
+              seenHeights.add(h);
+              parsedLevels.push({ index: idx, height: h, label: `${h}p` });
+            }
+          });
+          parsedLevels.sort((a, b) => b.height - a.height);
+          setQualities(parsedLevels);
+          setActiveQuality(-1);
+        });
+
+        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
+          if (destroyed) return;
+          const tracks: SubtitleOption[] = data.subtitleTracks.map((track, idx) => ({
+            index: idx,
+            label: track.name || track.lang || `Subtitrare ${idx + 1}`,
+          }));
+          setSubtitles(tracks);
+        });
+
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (destroyed || !data.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            if (!useProxy) {
+              // Automatically retry through our server-side HLS proxy to bypass browser CORS restrictions
+              hls?.destroy();
+              hlsRef.current = null;
+              setUseProxy(true);
+              return;
+            }
+            setIsBuffering(false);
+            hls?.destroy();
+            hlsRef.current = null;
+            diagnoseProxyFailure();
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls?.recoverMediaError();
+          } else {
+            setIsBuffering(false);
+            setErrorMessage('A apărut o eroare la decodarea fluxului video.');
+            setErrorHint('Încearcă să reîncarci playerul sau verifică sursa filmului.');
+            hls?.destroy();
+          }
+        });
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        // Native HLS (Safari / iOS)
+        video.src = effectiveSrc;
+        video.addEventListener('error', handleNativeError);
+      } else {
+        queueMicrotask(() => {
+          if (!destroyed) {
+            setIsBuffering(false);
+            setErrorMessage('Browserul tău nu suportă redarea fluxurilor HLS (.m3u8).');
+            setErrorHint(null);
+          }
+        });
+      }
+    } else {
+      // Direct MP4 / WebM / OGG
+      video.src = effectiveSrc;
+      video.addEventListener('error', handleNativeError);
+    }
+
+    return () => {
+      destroyed = true;
+      video.removeEventListener('error', handleNativeError);
+      if (hls) {
+        hls.destroy();
+        hlsRef.current = null;
+      }
+      video.removeAttribute('src');
+      video.load();
+    };
+  }, [src, effectiveSrc, sourceType, useProxy, reloadNonce]);
+
+  // Video element events
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const onPlay = () => {
+      setIsPlaying(true);
+      setHasStarted(true);
+    };
+    const onPause = () => setIsPlaying(false);
+    const onWaiting = () => setIsBuffering(true);
+    const onPlaying = () => {
+      setIsBuffering(false);
+      setErrorMessage(null);
+    };
+    const onCanPlay = () => setIsBuffering(false);
+    const onTimeUpdate = () => setCurrentTime(video.currentTime || 0);
+    const onLoadedMetadata = () => {
+      setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+      setIsBuffering(false);
+    };
+    const onDurationChange = () => {
+      setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+    };
+    const onProgress = () => {
+      if (video.buffered.length > 0) {
+        setBufferedEnd(video.buffered.end(video.buffered.length - 1));
+      }
+    };
+    const onVolumeChange = () => {
+      setVolume(video.volume);
+      setIsMuted(video.muted || video.volume === 0);
+    };
+
+    video.addEventListener('play', onPlay);
+    video.addEventListener('pause', onPause);
+    video.addEventListener('waiting', onWaiting);
+    video.addEventListener('playing', onPlaying);
+    video.addEventListener('canplay', onCanPlay);
+    video.addEventListener('timeupdate', onTimeUpdate);
+    video.addEventListener('loadedmetadata', onLoadedMetadata);
+    video.addEventListener('durationchange', onDurationChange);
+    video.addEventListener('progress', onProgress);
+    video.addEventListener('volumechange', onVolumeChange);
+
+    return () => {
+      video.removeEventListener('play', onPlay);
+      video.removeEventListener('pause', onPause);
+      video.removeEventListener('waiting', onWaiting);
+      video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('canplay', onCanPlay);
+      video.removeEventListener('timeupdate', onTimeUpdate);
+      video.removeEventListener('loadedmetadata', onLoadedMetadata);
+      video.removeEventListener('durationchange', onDurationChange);
+      video.removeEventListener('progress', onProgress);
+      video.removeEventListener('volumechange', onVolumeChange);
+    };
+  }, []);
+
+  // Fullscreen listener
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const revealControlsTemporarily = useCallback(() => {
+    setShowControls(true);
+    if (hideControlsTimerRef.current) {
+      clearTimeout(hideControlsTimerRef.current);
+    }
+    hideControlsTimerRef.current = setTimeout(() => {
+      if (videoRef.current && !videoRef.current.paused) {
+        setShowControls(false);
+        setOpenMenu('none');
+      }
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (hideControlsTimerRef.current) {
+        clearTimeout(hideControlsTimerRef.current);
+      }
+    };
+  }, []);
+
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      video.play().catch(() => {
+        // autoplay/play rejected
+      });
+    } else {
+      video.pause();
+    }
+    revealControlsTemporarily();
+  }, [revealControlsTemporarily]);
+
+  const seekBy = useCallback(
+    (deltaSeconds: number) => {
+      const video = videoRef.current;
+      if (!video) return;
+      const target = Math.max(0, Math.min(video.duration || 0, (video.currentTime || 0) + deltaSeconds));
+      video.currentTime = target;
+      setCurrentTime(target);
+      revealControlsTemporarily();
+    },
+    [revealControlsTemporarily]
+  );
+
+  const handleSeekChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const nextTime = Number(e.target.value);
+    video.currentTime = nextTime;
+    setCurrentTime(nextTime);
+  };
+
+  const toggleMute = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.muted || video.volume === 0) {
+      video.muted = false;
+      if (video.volume === 0) video.volume = 0.8;
+    } else {
+      video.muted = true;
+    }
+  }, []);
+
+  const handleVolumeSlider = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const nextVol = Number(e.target.value);
+    video.volume = nextVol;
+    video.muted = nextVol === 0;
+  };
+
+  const toggleFullscreen = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      container.requestFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  const handleQualityChange = (levelIndex: number) => {
+    setActiveQuality(levelIndex);
+    if (hlsRef.current) {
+      hlsRef.current.currentLevel = levelIndex;
+    }
+    setOpenMenu('none');
+  };
+
+  const handleSubtitleChange = (trackIndex: number) => {
+    setActiveSubtitle(trackIndex);
+    if (hlsRef.current) {
+      hlsRef.current.subtitleTrack = trackIndex;
+    }
+    setOpenMenu('none');
+  };
+
+  const handleSpeedChange = (rate: number) => {
+    setPlaybackRate(rate);
+    if (videoRef.current) {
+      videoRef.current.playbackRate = rate;
+    }
+    setOpenMenu('none');
+  };
+
+  const handleRetry = () => {
+    setErrorMessage(null);
+    setErrorHint(null);
+    setUseProxy(false);
+    setIsBuffering(true);
+    setReloadNonce((n) => n + 1);
+  };
+
+  // Keyboard shortcuts when player is focused
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement) {
+      return;
+    }
+    if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      togglePlay();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      seekBy(10);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      seekBy(-10);
+    } else if (e.key.toLowerCase() === 'm') {
+      e.preventDefault();
+      toggleMute();
+    } else if (e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      toggleFullscreen();
+    }
+  };
+
+  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
+
+  return (
+    <div
+      ref={containerRef}
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      onMouseMove={revealControlsTemporarily}
+      onMouseLeave={() => {
+        if (isPlaying) {
+          setShowControls(false);
+          setOpenMenu('none');
+        }
+      }}
+      className="relative w-full aspect-video bg-black rounded-xl overflow-hidden select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/70 group"
+    >
+      <video
+        ref={videoRef}
+        poster={poster || undefined}
+        playsInline
+        preload="metadata"
+        onClick={togglePlay}
+        onDoubleClick={toggleFullscreen}
+        aria-label={`Player video ${title}`}
+        className="w-full h-full object-contain bg-black cursor-pointer"
+      />
+
+      {/* Center Play Overlay before first play */}
+      {!hasStarted && !errorMessage && (
+        <button
+          type="button"
+          onClick={togglePlay}
+          aria-label={`Redă ${title}`}
+          className="absolute inset-0 z-10 flex items-center justify-center bg-black/45 hover:bg-black/35 transition-colors cursor-pointer"
+        >
+          <span className="w-16 h-16 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-2xl transition-transform hover:scale-105">
+            <Play className="w-7 h-7 fill-current ml-1" />
+          </span>
+        </button>
+      )}
+
+      {/* Buffering spinner */}
+      {hasStarted && isBuffering && !errorMessage && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+          <div className="w-12 h-12 rounded-full bg-black/65 flex items-center justify-center">
+            <Loader2 className="w-6 h-6 text-rose-500 animate-spin" />
+          </div>
+        </div>
+      )}
+
+      {/* Error overlay */}
+      {errorMessage && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0A0B0E]/95 p-6">
+          <div className="max-w-lg text-center space-y-4">
+            <div className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-400">
+              <AlertCircle className="w-5 h-5" />
+            </div>
+            <div className="space-y-2">
+              <p className="font-display text-base font-semibold text-zinc-100">
+                Nu s-a putut reda filmul
+              </p>
+              <p className="text-sm text-zinc-300 leading-relaxed">{errorMessage}</p>
+              {errorHint && (
+                <p className="text-xs text-zinc-500 leading-relaxed">{errorHint}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-rose-600 hover:bg-rose-500 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Reîncearcă redarea
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Controls Bar */}
+      {!errorMessage && (
+        <div
+          className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/75 to-transparent pt-10 pb-3 px-4 transition-opacity duration-200 ${
+            showControls || !isPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          {/* Timeline scrubber */}
+          <div className="relative h-5 flex items-center group/seek mb-1">
+            <div className="w-full h-1 group-hover/seek:h-1.5 transition-all rounded-full bg-white/20 overflow-hidden relative">
+              <div
+                className="absolute inset-y-0 left-0 bg-white/35"
+                style={{ width: `${bufferedPct}%` }}
+              />
+              <div
+                className="absolute inset-y-0 left-0 bg-rose-500"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <input
+              type="range"
+              aria-label="Derulează filmul"
+              min={0}
+              max={duration || 0}
+              step={0.5}
+              value={currentTime}
+              onChange={handleSeekChange}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            />
+          </div>
+
+          {/* Controls row */}
+          <div className="flex items-center justify-between gap-3">
+            {/* Left controls */}
+            <div className="flex items-center gap-1.5 sm:gap-2.5">
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={isPlaying ? 'Pauză' : 'Redă'}
+                className="p-2 text-zinc-100 hover:text-rose-400 transition-colors cursor-pointer"
+              >
+                {isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 fill-current" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => seekBy(-10)}
+                aria-label="Înapoi 10 secunde"
+                title="Înapoi 10s"
+                className="p-1.5 text-zinc-300 hover:text-white transition-colors cursor-pointer hidden sm:inline-flex"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => seekBy(10)}
+                aria-label="Înainte 10 secunde"
+                title="Înainte 10s"
+                className="p-1.5 text-zinc-300 hover:text-white transition-colors cursor-pointer hidden sm:inline-flex"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+
+              {/* Volume */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={isMuted ? 'Activează sunetul' : 'Dezactivează sunetul'}
+                  className="p-1.5 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                >
+                  {isMuted || volume === 0 ? (
+                    <VolumeX className="w-4 h-4" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  aria-label="Volum"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={isMuted ? 0 : volume}
+                  onChange={handleVolumeSlider}
+                  className="w-16 sm:w-20 accent-rose-500 h-1 cursor-pointer hidden sm:block"
+                />
+              </div>
+
+              {/* Timestamp */}
+              <span className="ml-1 font-mono tabular-nums text-xs text-zinc-300 whitespace-nowrap">
+                {formatTime(currentTime)}
+                <span className="text-zinc-500 mx-1">/</span>
+                {formatTime(duration)}
+              </span>
+            </div>
+
+            {/* Right controls: Subtitles, Settings (Quality + Speed), Fullscreen */}
+            <div className="flex items-center gap-1 relative">
+              {subtitles.length > 0 && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenMenu((prev) => (prev === 'subtitles' ? 'none' : 'subtitles'))
+                    }
+                    aria-label="Subtitrări"
+                    className={`p-2 transition-colors cursor-pointer ${
+                      activeSubtitle >= 0 ? 'text-rose-400' : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <Subtitles className="w-4 h-4" />
+                  </button>
+
+                  {openMenu === 'subtitles' && (
+                    <div className="absolute bottom-11 right-0 w-44 bg-[#111318]/95 border border-white/[0.1] rounded-lg p-1.5 shadow-2xl space-y-0.5">
+                      <p className="px-2.5 py-1 text-[11px] font-medium text-zinc-500">
+                        Subtitrări
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleSubtitleChange(-1)}
+                        className={`w-full text-left px-2.5 py-1.5 text-xs rounded transition-colors cursor-pointer ${
+                          activeSubtitle === -1
+                            ? 'bg-rose-600/20 text-rose-300'
+                            : 'text-zinc-300 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        Oprite
+                      </button>
+                      {subtitles.map((sub) => (
+                        <button
+                          key={sub.index}
+                          type="button"
+                          onClick={() => handleSubtitleChange(sub.index)}
+                          className={`w-full text-left px-2.5 py-1.5 text-xs rounded transition-colors cursor-pointer truncate ${
+                            activeSubtitle === sub.index
+                              ? 'bg-rose-600/20 text-rose-300'
+                              : 'text-zinc-300 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Quality & Speed menu */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenMenu((prev) => (prev === 'settings' ? 'none' : 'settings'))
+                  }
+                  aria-label="Setări calitate și viteză"
+                  className="p-2 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+
+                {openMenu === 'settings' && (
+                  <div className="absolute bottom-11 right-0 w-48 bg-[#111318]/95 border border-white/[0.1] rounded-lg p-2 shadow-2xl space-y-2.5">
+                    {qualities.length > 0 && (
+                      <div className="space-y-0.5">
+                        <p className="px-2 py-0.5 text-[11px] font-medium text-zinc-500">
+                          Calitate video
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleQualityChange(-1)}
+                          className={`w-full text-left px-2 py-1 text-xs rounded transition-colors cursor-pointer ${
+                            activeQuality === -1
+                              ? 'bg-rose-600/20 text-rose-300'
+                              : 'text-zinc-300 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          Auto
+                        </button>
+                        {qualities.map((lvl) => (
+                          <button
+                            key={lvl.index}
+                            type="button"
+                            onClick={() => handleQualityChange(lvl.index)}
+                            className={`w-full text-left px-2 py-1 text-xs font-mono tabular-nums rounded transition-colors cursor-pointer ${
+                              activeQuality === lvl.index
+                                ? 'bg-rose-600/20 text-rose-300'
+                                : 'text-zinc-300 hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            {lvl.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div
+                      className={`space-y-0.5 ${qualities.length > 0 ? 'border-t border-white/[0.08] pt-2' : ''}`}
+                    >
+                      <p className="px-2 py-0.5 text-[11px] font-medium text-zinc-500">
+                        Viteză redare
+                      </p>
+                      <div className="grid grid-cols-5 gap-1 px-1">
+                        {[0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                          <button
+                            key={rate}
+                            type="button"
+                            onClick={() => handleSpeedChange(rate)}
+                            className={`py-1 text-[11px] font-mono tabular-nums rounded transition-colors cursor-pointer ${
+                              playbackRate === rate
+                                ? 'bg-rose-600 text-white'
+                                : 'text-zinc-300 hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            {rate}x
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                aria-label={isFullscreen ? 'Ieși din ecran complet' : 'Ecran complet'}
+                className="p-2 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+              >
+                {isFullscreen ? (
+                  <Minimize className="w-4 h-4" />
+                ) : (
+                  <Maximize className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

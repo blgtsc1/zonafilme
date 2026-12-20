@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "Dacă folosești sau citezi proiectul ZonaFilme, te rugăm să utilizezi metadatele de mai jos."
+title: "ZonaFilme — Catalog Web de Filme, Categorii & Player HLS"
+type: software
+authors:
+  - alias: "blgtsc1"
+    name: "ZonaFilme Contributors"
+repository-code: "https://github.com/blgtsc1/zonafilme"
+url: "https://zonafilme.com"
+license: MIT
+version: "1.0.0"
+date-released: "2026-12-20"
+keywords:
+  - nextjs
+  - react
+  - typescript
+  - firebase
+  - firestore
+  - tmdb
+  - hls
+  - movie-catalog
+  - zonafilme

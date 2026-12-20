@@ -1,0 +1,131 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Administrator check:
+    // Verifică existența documentului /admins/{uid} gestionat din Firebase Console
+    // (ex. colecția `admins/{UID_TAU}` cu `{ "role": "admin" }`).
+    function isAdmin() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidOptionalUrl(val) {
+      return val is string && val.size() <= 1000 && (val == '' || val.matches('^https?://.+'));
+    }
+
+    function isValidGenresList(genres) {
+      return genres is list &&
+        genres.size() <= 10 &&
+        (genres.size() == 0 || (genres[0] is string && genres[0].size() >= 1 && genres[0].size() <= 40));
+    }
+
+    // Validation Blueprint for Movie (used on both create and update)
+    function isValidMovie(data) {
+      return data.keys().hasAll([
+          'title', 'slug', 'year', 'genres', 'duration', 'description',
+          'cast', 'posterUrl', 'trailerUrl', 'watchUrl', 'rating',
+          'status', 'tmdbId', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'slug', 'year', 'genres', 'duration', 'description',
+          'cast', 'posterUrl', 'trailerUrl', 'watchUrl', 'rating',
+          'status', 'tmdbId', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 220 &&
+        data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$') &&
+        data.year is int && data.year >= 1888 && data.year <= 2100 &&
+        isValidGenresList(data.genres) &&
+        data.duration is int && data.duration >= 0 && data.duration <= 1000 &&
+        data.description is string && data.description.size() <= 5000 &&
+        data.cast is string && data.cast.size() <= 1000 &&
+        isValidOptionalUrl(data.posterUrl) &&
+        isValidOptionalUrl(data.trailerUrl) &&
+        isValidOptionalUrl(data.watchUrl) &&
+        (data.rating is int || data.rating is float) && data.rating >= 0 && data.rating <= 10 &&
+        data.status is string && (data.status == 'publicat' || data.status == 'ciorna') &&
+        data.tmdbId is string && data.tmdbId.size() <= 32 && data.tmdbId.matches('^[0-9]*$') &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection: movies ---
+    // Citire permisă doar pentru filmele cu status "publicat" sau pentru admin.
+    // Scriere permisă exclusiv pentru admin, cu validare strictă de schemă.
+    match /movies/{movieId} {
+      allow get: if isValidId(movieId) && (
+        (resource != null && existing().status == 'publicat') || isAdmin()
+      );
+
+      allow list: if existing().status == 'publicat' || isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(movieId) &&
+        isValidMovie(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isValidMovie(incoming()) &&
+        isSignedIn() &&
+        isValidId(movieId) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() && (
+          // Action 1: Toggle status (publicat / ciorna)
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+          // Action 2: Full movie edit by admin
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'slug', 'year', 'genres', 'duration', 'description',
+            'cast', 'posterUrl', 'trailerUrl', 'watchUrl', 'rating',
+            'status', 'tmdbId', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn() && isValidId(movieId) && isAdmin();
+    }
+
+    // --- Collection: admins ---
+    // Fiecare utilizator autentificat își poate verifica propriul document de admin.
+    // Scrierea din client este complet blocată pentru a preveni escaladarea privilegiilor.
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (
+        request.auth.uid == adminId || isAdmin()
+      );
+      allow list: if isSignedIn() && isAdmin();
+      allow create, update, delete: if false;
+    }
+  }
+}

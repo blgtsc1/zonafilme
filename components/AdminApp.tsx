@@ -1,0 +1,465 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import {
+  ArrowLeft,
+  ExternalLink,
+  Film,
+  LayoutList,
+  Loader2,
+  LogOut,
+  Menu,
+  Plus,
+  X,
+} from 'lucide-react';
+import { auth } from '@/lib/firebase';
+import {
+  checkAdminAccess,
+  createMovie,
+  deleteMovie,
+  fetchAllMovies,
+  toggleMovieStatus,
+  updateMovie,
+} from '@/lib/movieService';
+import type { Movie, MovieFormData } from '@/lib/movieTypes';
+import { AccessDeniedScreen } from './AccessDeniedScreen';
+import { DeleteConfirmModal } from './DeleteConfirmModal';
+import { ErrorBoundary } from './ErrorBoundary';
+import { LoginScreen } from './LoginScreen';
+import { MovieDashboard } from './MovieDashboard';
+import { MovieForm } from './MovieForm';
+import { ToastNotification, type ToastMessage } from './ToastNotification';
+
+type ActiveView = 'dashboard' | 'create' | 'edit';
+type AdminStatus = 'idle' | 'checking' | 'authorized' | 'denied';
+
+function extractFriendlyError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  try {
+    const parsed = JSON.parse(err.message);
+    if (parsed && typeof parsed.error === 'string') {
+      if (parsed.error.includes('Missing or insufficient permissions')) {
+        return 'Permisiuni insuficiente în Firestore. Verifică dacă acest cont este autorizat ca administrator.';
+      }
+      return parsed.error;
+    }
+  } catch {
+    // plain message
+  }
+  return err.message || fallback;
+}
+
+function AdminAppInner() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [adminStatus, setAdminStatus] = useState<AdminStatus>('idle');
+  const [adminDenyReason, setAdminDenyReason] = useState<'not-admin' | 'unverified-email' | undefined>(
+    undefined
+  );
+
+  // Single-page state navigation (no router)
+  const [view, setView] = useState<ActiveView>('dashboard');
+  const [editingMovie, setEditingMovie] = useState<Movie | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Movies data & mutation states
+  const [movies, setMovies] = useState<Movie[]>([]);
+  const [moviesLoading, setMoviesLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formServerError, setFormServerError] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [movieToDelete, setMovieToDelete] = useState<Movie | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // Toast feedback
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const showToast = useCallback((type: 'success' | 'error', text: string) => {
+    const id = Date.now();
+    setToast({ id, type, text });
+    setTimeout(() => {
+      setToast((current) => (current?.id === id ? null : current));
+    }, 4500);
+  }, []);
+
+  const loadMovies = useCallback(async () => {
+    setMoviesLoading(true);
+    try {
+      const list = await fetchAllMovies();
+      setMovies(list);
+    } catch (err) {
+      showToast('error', extractFriendlyError(err, 'Nu s-a putut încărca lista de filme.'));
+    } finally {
+      setMoviesLoading(false);
+    }
+  }, [showToast]);
+
+  // Auth listener + admin authorization + initial catalog fetch
+  useEffect(() => {
+    let active = true;
+
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      if (!active) return;
+
+      setUser(firebaseUser);
+      setAuthReady(true);
+
+      if (!firebaseUser) {
+        setAdminStatus('idle');
+        setAdminDenyReason(undefined);
+        setMovies([]);
+        setMoviesLoading(false);
+        setView('dashboard');
+        setEditingMovie(null);
+        return;
+      }
+
+      setAdminStatus('checking');
+      checkAdminAccess(firebaseUser)
+        .then((res) => {
+          if (!active) return;
+          if (res.isAdmin) {
+            setAdminStatus('authorized');
+            setAdminDenyReason(undefined);
+            setMoviesLoading(true);
+            fetchAllMovies()
+              .then((list) => {
+                if (!active) return;
+                setMovies(list);
+              })
+              .catch((err) => {
+                if (!active) return;
+                showToast('error', extractFriendlyError(err, 'Nu s-a putut încărca lista de filme.'));
+              })
+              .finally(() => {
+                if (active) setMoviesLoading(false);
+              });
+          } else {
+            setAdminStatus('denied');
+            setAdminDenyReason(res.reason);
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          setAdminStatus('denied');
+          setAdminDenyReason('not-admin');
+        });
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [showToast]);
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      setMobileMenuOpen(false);
+    } catch {
+      showToast('error', 'Eroare la deconectare. Încearcă din nou.');
+    }
+  };
+
+  const openDashboard = () => {
+    setView('dashboard');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openCreateForm = () => {
+    setEditingMovie(null);
+    setFormServerError(null);
+    setView('create');
+    setMobileMenuOpen(false);
+  };
+
+  const openEditForm = (movie: Movie) => {
+    setEditingMovie(movie);
+    setFormServerError(null);
+    setView('edit');
+    setMobileMenuOpen(false);
+  };
+
+  const handleSaveMovie = async (data: MovieFormData) => {
+    if (!user) return;
+    setSaving(true);
+    setFormServerError(null);
+
+    try {
+      if (view === 'edit' && editingMovie) {
+        await updateMovie(editingMovie.id, data);
+        showToast('success', `Filmul „${data.title.trim()}” a fost actualizat.`);
+      } else {
+        await createMovie(data, user.uid);
+        showToast('success', `Filmul „${data.title.trim()}” a fost adăugat în catalog.`);
+      }
+      await loadMovies();
+      openDashboard();
+    } catch (err) {
+      const msg = extractFriendlyError(err, 'Nu s-a putut salva filmul.');
+      setFormServerError(msg);
+      showToast('error', msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleStatus = async (movie: Movie) => {
+    const nextStatus = movie.status === 'publicat' ? 'ciorna' : 'publicat';
+    setTogglingId(movie.id);
+    try {
+      await toggleMovieStatus(movie.id, nextStatus);
+      setMovies((prev) =>
+        prev.map((m) => (m.id === movie.id ? { ...m, status: nextStatus } : m))
+      );
+      showToast(
+        'success',
+        nextStatus === 'publicat'
+          ? `Filmul „${movie.title}” a fost publicat.`
+          : `Filmul „${movie.title}” a fost ascuns (mutat în ciorne).`
+      );
+    } catch (err) {
+      showToast('error', extractFriendlyError(err, 'Nu s-a putut modifica statusul filmului.'));
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleConfirmDelete = async (movie: Movie) => {
+    setDeleting(true);
+    try {
+      await deleteMovie(movie.id);
+      setMovies((prev) => prev.filter((m) => m.id !== movie.id));
+      setMovieToDelete(null);
+      showToast('success', `Filmul „${movie.title}” a fost șters definitiv.`);
+    } catch (err) {
+      showToast('error', extractFriendlyError(err, 'Nu s-a putut șterge filmul.'));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  // Gate 1: Auth loading
+  if (!authReady || (user && (adminStatus === 'idle' || adminStatus === 'checking'))) {
+    return (
+      <div className="min-h-screen bg-[#0A0B0E] flex items-center justify-center">
+        <div className="flex items-center gap-3 text-sm text-zinc-400">
+          <Loader2 className="w-4 h-4 animate-spin text-rose-500" />
+          <span>Se verifică sesiunea de administrare...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Gate 2: No authenticated user -> show ONLY login screen
+  if (!user) {
+    return <LoginScreen />;
+  }
+
+  // Gate 3: Non-admin or unverified user -> explicit access denied screen
+  if (adminStatus === 'denied') {
+    return <AccessDeniedScreen user={user} reason={adminDenyReason} />;
+  }
+
+  // Gate 4: Authorized admin workspace
+  const breadcrumbLabel =
+    view === 'dashboard'
+      ? 'Catalog filme'
+      : view === 'create'
+        ? 'Adaugă film'
+        : 'Editează film';
+
+  return (
+    <div className="min-h-screen bg-[#0A0B0E] text-zinc-100 flex">
+      {/* Mobile Sidebar Drawer Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/70 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* Left Sidebar Navigation */}
+      <aside
+        className={`fixed lg:sticky top-0 left-0 z-40 h-screen w-60 shrink-0 bg-[#111318] border-r border-white/[0.08] flex flex-col justify-between transition-transform duration-200 lg:translate-x-0 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div>
+          <div className="h-16 px-5 flex items-center justify-between border-b border-white/[0.08]">
+            <button
+              type="button"
+              onClick={openDashboard}
+              className="inline-flex items-center gap-2.5 font-display text-base font-bold tracking-tight text-zinc-100 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Film className="w-4 h-4 text-rose-500 shrink-0" />
+              ZonaFilme
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Închide meniul"
+              className="p-1 text-zinc-400 hover:text-zinc-100 lg:hidden cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <nav aria-label="Navigare administrare" className="p-3 space-y-1">
+            <button
+              type="button"
+              onClick={openDashboard}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'dashboard'
+                  ? 'bg-white/[0.06] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <LayoutList className="w-4 h-4 shrink-0" />
+              Catalog filme
+            </button>
+
+            <button
+              type="button"
+              onClick={openCreateForm}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'create'
+                  ? 'bg-white/[0.06] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              Adaugă film
+            </button>
+
+            <div className="pt-2 mt-2 border-t border-white/[0.06]">
+              <Link
+                href="/"
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03] rounded-lg transition-colors whitespace-nowrap"
+              >
+                <ExternalLink className="w-4 h-4 shrink-0" />
+                Vezi site-ul public
+              </Link>
+            </div>
+          </nav>
+        </div>
+
+        {/* Account & Sign Out */}
+        <div className="p-4 border-t border-white/[0.08] space-y-3">
+          <div className="min-w-0">
+            <p className="text-xs text-zinc-500">Administrator</p>
+            <p className="text-xs font-medium text-zinc-300 truncate mt-0.5" title={user.email || ''}>
+              {user.email}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-zinc-300 bg-[#171A21] hover:bg-[#1E222B] border border-white/[0.08] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Deconectare
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Header Bar (Contextual breadcrumb + 1 primary action) */}
+        <header className="sticky top-0 z-30 h-16 bg-[#0A0B0E]/90 backdrop-blur-md border-b border-white/[0.08] px-4 sm:px-8 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Deschide meniul"
+              className="p-2 -ml-2 text-zinc-400 hover:text-zinc-100 lg:hidden cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="text-zinc-500 hidden sm:inline whitespace-nowrap">ZonaFilme</span>
+              <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">
+                /
+              </span>
+              <h1 className="font-display font-semibold text-zinc-100 truncate">
+                {breadcrumbLabel}
+              </h1>
+            </div>
+          </div>
+
+          <div className="shrink-0">
+            {view === 'dashboard' ? (
+              <button
+                type="button"
+                onClick={openCreateForm}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 active:bg-rose-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Adaugă film
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={openDashboard}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-zinc-200 bg-[#171A21] hover:bg-[#1E222B] border border-white/[0.08] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Înapoi la listă
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Main Viewport */}
+        <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-8 py-6 sm:py-8">
+          {view === 'dashboard' ? (
+            <MovieDashboard
+              movies={movies}
+              loading={moviesLoading}
+              togglingId={togglingId}
+              onRefresh={loadMovies}
+              onAddNew={openCreateForm}
+              onEdit={openEditForm}
+              onToggleStatus={handleToggleStatus}
+              onRequestDelete={setMovieToDelete}
+            />
+          ) : (
+            <MovieForm
+              key={editingMovie ? `edit-${editingMovie.id}` : 'create-new'}
+              initialMovie={view === 'edit' ? editingMovie : null}
+              saving={saving}
+              serverError={formServerError}
+              onCancel={openDashboard}
+              onSubmit={handleSaveMovie}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Delete Confirmation Modal */}
+      <DeleteConfirmModal
+        movie={movieToDelete}
+        deleting={deleting}
+        onCancel={() => setMovieToDelete(null)}
+        onConfirm={handleConfirmDelete}
+      />
+
+      {/* Toast Feedback */}
+      <ToastNotification toast={toast} onDismiss={() => setToast(null)} />
+    </div>
+  );
+}
+
+export function AdminApp() {
+  return (
+    <ErrorBoundary>
+      <AdminAppInner />
+    </ErrorBoundary>
+  );
+}

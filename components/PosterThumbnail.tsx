@@ -1,0 +1,52 @@
+'use client';
+
+import React, { useState } from 'react';
+import { Film } from 'lucide-react';
+
+interface PosterThumbnailProps {
+  src?: string;
+  alt: string;
+  size?: 'sm' | 'lg';
+}
+
+export function PosterThumbnail({ src, alt, size = 'sm' }: PosterThumbnailProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const trimmed = src?.trim() || '';
+  const showImage = Boolean(trimmed && failedSrc !== trimmed);
+
+  const dimensions =
+    size === 'lg'
+      ? 'w-full aspect-[2/3] rounded-lg'
+      : 'w-10 h-[60px] rounded-md shrink-0';
+
+  if (!showImage) {
+    return (
+      <div
+        className={`${dimensions} bg-gradient-to-b from-[#1A1D26] to-[#12141B] border border-white/[0.08] flex flex-col items-center justify-center text-zinc-500 select-none overflow-hidden px-2 text-center`}
+      >
+        <Film className={size === 'lg' ? 'w-8 h-8 text-zinc-600 mb-2' : 'w-4 h-4 text-zinc-600'} />
+        {size === 'lg' && (
+          <span className="text-xs text-zinc-500 leading-snug line-clamp-2">
+            {alt || 'Fără poster'}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`${dimensions} bg-[#171A21] border border-white/[0.08] overflow-hidden relative`}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={trimmed}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        onError={() => setFailedSrc(trimmed)}
+        className="w-full h-full object-cover"
+      />
+    </div>
+  );
+}
