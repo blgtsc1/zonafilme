@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Clock,
-  ExternalLink,
   Film,
   Play,
   Star,
@@ -191,47 +190,6 @@ export function MovieDetailView({
             )}
           </div>
         )}
-
-        {/* Playback source info & external link */}
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
-          <span>
-            {activeTab === 'watch' && watchSourceType === 'hls'
-              ? 'Player HLS (.m3u8) activ — taste: Space (Play/Pauză), ←/→ (±10s), F (Ecran complet).'
-              : activeTab === 'watch' && watchSourceType === 'video'
-                ? 'Player video direct — taste: Space (Play/Pauză), ←/→ (±10s), F (Ecran complet).'
-                : activeTab === 'watch' && hasWatchUrl
-                  ? 'Dacă player-ul embed nu se încarcă direct în pagină, poți deschide sursa într-o filă nouă.'
-                  : activeTab === 'trailer' && hasTrailer
-                    ? 'Redare trailer oficial YouTube.'
-                    : 'Nicio sursă media configurată pentru acest film.'}
-          </span>
-
-          <div className="flex items-center gap-3">
-            {hasWatchUrl && (
-              <a
-                href={movie.watchUrl.trim()}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={handleMoviePlay}
-                className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-rose-400 transition-colors whitespace-nowrap"
-              >
-                Deschide sursa direct
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
-            {isSafeExternalUrl(movie.trailerUrl) && (
-              <a
-                href={movie.trailerUrl.trim()}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-zinc-400 hover:text-zinc-200 transition-colors whitespace-nowrap"
-              >
-                YouTube
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
-          </div>
-        </div>
       </section>
 
       {/* Movie Metadata & Synopsis */}
