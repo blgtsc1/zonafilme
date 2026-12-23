@@ -26,6 +26,7 @@ export interface PublicMovieRecord {
   cast: string;
   posterUrl: string;
   trailerUrl: string;
+  watchUrl: string;
   rating: number;
   tmdbId: string;
   updatedAtIso: string;
@@ -167,6 +168,7 @@ export async function fetchPublicCatalogServer(forceRefresh = false): Promise<{
         cast: readString(fields, 'cast'),
         posterUrl: readString(fields, 'posterUrl'),
         trailerUrl: readString(fields, 'trailerUrl'),
+        watchUrl: readString(fields, 'watchUrl'),
         rating: readNumber(fields, 'rating'),
         tmdbId: readString(fields, 'tmdbId'),
         updatedAtIso:

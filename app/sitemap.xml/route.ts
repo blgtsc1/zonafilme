@@ -10,6 +10,7 @@ export async function GET() {
 
   const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
     { loc: `${SITE_URL}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
+    { loc: `${SITE_URL}/cere-film`, lastmod: today, changefreq: 'daily', priority: '0.8' },
     { loc: `${SITE_URL}/llms.txt`, lastmod: today, changefreq: 'daily', priority: '0.8' },
     { loc: `${SITE_URL}/rss.xml`, lastmod: today, changefreq: 'daily', priority: '0.7' },
   ];

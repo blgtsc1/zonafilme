@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#171A23" />
+      <stop offset="100%" stop-color="#090A0F" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD43B" />
+      <stop offset="55%" stop-color="#F5B800" />
+      <stop offset="100%" stop-color="#D99100" />
+    </linearGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F5B800" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#F5B800" stop-opacity="0.18" />
+    </linearGradient>
+  </defs>
+  <!-- Rounded cinema tile -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)" />
+  <rect x="22" y="22" width="468" height="468" rx="106" fill="none" stroke="url(#ring)" stroke-width="12" />
+  <!-- Subtle film sprocket notches top & bottom -->
+  <g fill="#F5B800" opacity="0.22">
+    <rect x="128" y="54" width="38" height="16" rx="6" />
+    <rect x="192" y="54" width="38" height="16" rx="6" />
+    <rect x="282" y="54" width="38" height="16" rx="6" />
+    <rect x="346" y="54" width="38" height="16" rx="6" />
+    <rect x="128" y="442" width="38" height="16" rx="6" />
+    <rect x="192" y="442" width="38" height="16" rx="6" />
+    <rect x="282" y="442" width="38" height="16" rx="6" />
+    <rect x="346" y="442" width="38" height="16" rx="6" />
+  </g>
+  <!-- Bold geometric Z emblem -->
+  <path
+    d="M124 134 H372 C386 134 394 150 384 162 L212 332 H376 C388 332 396 340 396 352 V374 C396 386 388 394 376 394 H136 C122 394 114 378 124 366 L296 196 H124 C112 196 104 188 104 176 V154 C104 142 112 134 124 134 Z"
+    fill="url(#gold)"
+  />
+  <!-- Crisp play triangle accent in lower-right notch -->
+  <path d="M332 232 L386 264 L332 296 Z" fill="#FFFFFF" opacity="0.95" />
+</svg>

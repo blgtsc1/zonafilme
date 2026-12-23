@@ -7,14 +7,62 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --zf-bg: #0a0b0f;
+  --zf-surface: #12141b;
+  --zf-surface-2: #181b24;
+  --zf-surface-hover: #202431;
+  --zf-border: rgba(255, 255, 255, 0.08);
+  --zf-border-strong: rgba(255, 255, 255, 0.16);
+  --zf-text: #f4f4f5;
+  --zf-text-soft: #d4d4d8;
+  --zf-muted: #9ca3af;
+  --zf-gold: #f5b800;
+  --zf-gold-hover: #ffca28;
+  --zf-gold-text: #111318;
+  --zf-header-bg: rgba(10, 11, 15, 0.92);
+}
+
+html.light {
+  color-scheme: light;
+  --zf-bg: #f4f5f8;
+  --zf-surface: #ffffff;
+  --zf-surface-2: #eef0f5;
+  --zf-surface-hover: #e4e7ef;
+  --zf-border: rgba(15, 23, 42, 0.1);
+  --zf-border-strong: rgba(15, 23, 42, 0.2);
+  --zf-text: #111827;
+  --zf-text-soft: #374151;
+  --zf-muted: #64748b;
+  --zf-gold: #f5b800;
+  --zf-gold-hover: #e5aa00;
+  --zf-gold-text: #111318;
+  --zf-header-bg: rgba(255, 255, 255, 0.92);
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
 @layer base {
   html {
     color-scheme: dark;
+    scroll-behavior: smooth;
   }
 
   body {
-    background-color: #0A0B0E;
-    color: #F4F4F5;
+    background-color: var(--zf-bg);
+    color: var(--zf-text);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    transition: background-color 180ms ease, color 180ms ease;
   }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

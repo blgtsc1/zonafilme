@@ -1,22 +1,37 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
-  ArrowLeft,
+  ArrowRight,
+  Check,
   Clock,
+  Eye,
   Film,
+  Heart,
   Play,
+  Share2,
   Star,
-  Users,
+  ThumbsDown,
+  ThumbsUp,
   Youtube,
 } from 'lucide-react';
 import { trackAnalyticsEvent } from '@/lib/analyticsClient';
+import type { MovieEngagementStats, ReactionType } from '@/lib/communityTypes';
 import type { Movie } from '@/lib/movieTypes';
 import {
   detectWatchSourceType,
   extractYouTubeEmbedUrl,
   isSafeExternalUrl,
 } from '@/lib/publicMovieService';
+import {
+  formatDurationRo,
+  getFavoriteSlugs,
+  getVisitorId,
+  recordWatchHistory,
+  toggleFavoriteSlug,
+} from '@/lib/userLibrary';
+import { CommentsSection } from './CommentsSection';
 import { HlsVideoPlayer, type ExternalSubtitleTrack } from './HlsVideoPlayer';
 import { PosterThumbnail } from './PosterThumbnail';
 
@@ -24,16 +39,24 @@ interface MovieDetailViewProps {
   movie: Movie;
   allMovies: Movie[];
   initialTab?: 'watch' | 'trailer';
-  onBack: () => void;
-  onSelectMovie: (movie: Movie) => void;
-  onSelectGenre: (genre: string) => void;
+  onSelectMovie?: (movie: Movie) => void;
+  onSelectGenre?: (genre: string) => void;
+}
+
+function getInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function MovieDetailView({
   movie,
   allMovies,
   initialTab = 'watch',
-  onBack,
   onSelectMovie,
   onSelectGenre,
 }: MovieDetailViewProps) {
@@ -57,8 +80,21 @@ export function MovieDetailView({
     slug: string;
     track: ExternalSubtitleTrack | null;
   }>({ slug: '', track: null });
+
+  const [engagement, setEngagement] = useState<MovieEngagementStats>({
+    views: 0,
+    likes: 0,
+    dislikes: 0,
+    commentsCount: 0,
+    userReaction: null,
+  });
+  const [reacting, setReacting] = useState(false);
+  const [isFavorite, setIsFavorite] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
+
   const trackedMovieRef = useRef<string>('');
 
+  // Load manual subtitle if uploaded
   useEffect(() => {
     if (!movie.slug) return;
     let active = true;
@@ -82,19 +118,58 @@ export function MovieDetailView({
     };
   }, [movie.slug]);
 
+  // Record analytics, history, favorite status, and live view/likes stats
+  useEffect(() => {
+    if (!movie.slug) return;
+    let active = true;
+    const visitorId = getVisitorId();
+
+    recordWatchHistory(movie.slug);
+    const favs = getFavoriteSlugs();
+    const rafId = window.requestAnimationFrame(() => {
+      if (active) setIsFavorite(favs.includes(movie.slug.toLowerCase()));
+    });
+
+    if (trackedMovieRef.current !== movie.slug) {
+      trackedMovieRef.current = movie.slug;
+      trackAnalyticsEvent({
+        type: 'movie_open',
+        path: `/film/${movie.slug}`,
+        movieSlug: movie.slug,
+        movieTitle: movie.title,
+      });
+
+      fetch('/api/movies/stats', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'view', slug: movie.slug, visitorId }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { stats?: MovieEngagementStats } | null) => {
+          if (active && data?.stats) setEngagement(data.stats);
+        })
+        .catch(() => {
+          // fallback GET
+          fetch(
+            `/api/movies/stats?slug=${encodeURIComponent(movie.slug)}&visitorId=${encodeURIComponent(visitorId)}`,
+            { cache: 'no-store' }
+          )
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { stats?: MovieEngagementStats } | null) => {
+              if (active && data?.stats) setEngagement(data.stats);
+            })
+            .catch(() => undefined);
+        });
+    }
+
+    return () => {
+      active = false;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [movie.slug, movie.title]);
+
   const activeExternalSubtitle =
     subtitleState.slug === movie.slug ? subtitleState.track : null;
-
-  useEffect(() => {
-    if (!movie.slug || trackedMovieRef.current === movie.slug) return;
-    trackedMovieRef.current = movie.slug;
-    trackAnalyticsEvent({
-      type: 'movie_open',
-      path: `/film/${movie.slug}`,
-      movieSlug: movie.slug,
-      movieTitle: movie.title,
-    });
-  }, [movie.slug, movie.title]);
 
   const handleMoviePlay = useCallback(() => {
     trackAnalyticsEvent({
@@ -105,73 +180,115 @@ export function MovieDetailView({
     });
   }, [movie.slug, movie.title]);
 
-  const similarMovies = useMemo(() => {
-    if (movie.genres.length === 0) {
-      return allMovies.filter((m) => m.id !== movie.id).slice(0, 6);
+  const handleReaction = async (type: ReactionType) => {
+    if (reacting || !movie.slug) return;
+    setReacting(true);
+    try {
+      const visitorId = getVisitorId();
+      const res = await fetch('/api/movies/stats', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: type, slug: movie.slug, visitorId }),
+      });
+      const data = (await res.json()) as { stats?: MovieEngagementStats };
+      if (res.ok && data.stats) {
+        setEngagement(data.stats);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setReacting(false);
     }
-    const genreSet = new Set(movie.genres);
-    return allMovies
-      .filter((m) => m.id !== movie.id && m.genres.some((g) => genreSet.has(g)))
-      .slice(0, 6);
+  };
+
+  const handleToggleFavorite = () => {
+    const res = toggleFavoriteSlug(movie.slug);
+    setIsFavorite(res.isFavorite);
+  };
+
+  const handleTrailerClick = () => {
+    if (youtubeEmbed) {
+      setActiveTab((prev) => (prev === 'trailer' && hasWatchUrl ? 'watch' : 'trailer'));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (isSafeExternalUrl(movie.trailerUrl)) {
+      window.open(movie.trailerUrl.trim(), '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const query = encodeURIComponent(`${movie.title} ${movie.year || ''} official trailer`);
+    window.open(`https://www.youtube.com/results?search_query=${query}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleShare = async () => {
+    const shareUrl = `${window.location.origin}/film/${encodeURIComponent(movie.slug)}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `${movie.title} — ZonaFilme`,
+          text: `Vizionează ${movie.title} pe ZonaFilme`,
+          url: shareUrl,
+        });
+        return;
+      }
+    } catch {
+      // fallback to clipboard
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 2200);
+    } catch {
+      // ignore
+    }
+  };
+
+  const castList = useMemo(() => {
+    if (!movie.cast.trim()) return [];
+    return movie.cast
+      .split(/[,;|]+/)
+      .map((name) => name.trim())
+      .filter((name) => name.length > 1)
+      .slice(0, 12);
+  }, [movie.cast]);
+
+  const similarMovies = useMemo(() => {
+    const others = allMovies.filter((m) => m.slug !== movie.slug);
+    if (movie.genres.length === 0) return others.slice(0, 8);
+    const genreSet = new Set(movie.genres.map((g) => g.toLowerCase()));
+    const matched = others.filter((m) =>
+      m.genres.some((g) => genreSet.has(g.toLowerCase()))
+    );
+    const pool = matched.length >= 2 ? matched : others;
+    return pool.slice(0, 8);
   }, [movie, allMovies]);
 
+  const nextUpMovie = similarMovies[0] ?? null;
+  const moreSimilar = similarMovies.length > 1 ? similarMovies.slice(1, 7) : similarMovies;
+
   const watchEmbedSrc = watchAsYoutube || (hasWatchUrl ? movie.watchUrl.trim() : null);
+  const formattedDuration = formatDurationRo(movie.duration);
 
   return (
-    <div className="space-y-10 pb-16">
-      {/* Back navigation */}
-      <div className="flex items-center justify-between gap-4">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-2 text-sm font-medium text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Înapoi la catalog
-        </button>
-
-        {hasWatchUrl && hasTrailer && (
-          <div
-            role="tablist"
-            aria-label="Sursă redare"
-            className="inline-flex items-center gap-1 p-1 bg-[#111318] border border-white/[0.08] rounded-lg"
-          >
+    <div className="space-y-7 pb-6">
+      {/* Video Player Viewport */}
+      <section aria-label="Player film" className="space-y-3">
+        {activeTab === 'trailer' && hasWatchUrl && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--zf-surface)] border border-[var(--zf-border)] text-xs">
+            <span className="text-[var(--zf-muted)]">Vizionezi trailerul oficial</span>
             <button
               type="button"
-              role="tab"
-              aria-selected={activeTab === 'watch'}
               onClick={() => setActiveTab('watch')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                activeTab === 'watch'
-                  ? 'bg-rose-600 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#f5b800] hover:bg-[#ffca28] text-[#111318] font-bold cursor-pointer"
             >
-              <Play className="w-3.5 h-3.5" />
-              Vizionează filmul
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'trailer'}
-              onClick={() => setActiveTab('trailer')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                activeTab === 'trailer'
-                  ? 'bg-[#20242E] text-zinc-100'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Youtube className="w-3.5 h-3.5" />
-              Trailer
+              <Play className="w-3.5 h-3.5 fill-current" />
+              Înapoi la film
             </button>
           </div>
         )}
-      </div>
 
-      {/* Player viewport */}
-      <section aria-label="Player video" className="space-y-3">
         {activeTab === 'watch' && (watchSourceType === 'hls' || watchSourceType === 'video') ? (
-          <div className="border border-white/[0.08] rounded-xl overflow-hidden">
+          <div className="border border-[var(--zf-border)] rounded-2xl overflow-hidden bg-black shadow-2xl">
             <HlsVideoPlayer
               key={movie.watchUrl.trim()}
               src={movie.watchUrl.trim()}
@@ -183,7 +300,7 @@ export function MovieDetailView({
             />
           </div>
         ) : (
-          <div className="w-full aspect-video bg-[#0E1015] border border-white/[0.08] rounded-xl overflow-hidden relative">
+          <div className="w-full aspect-video bg-black border border-[var(--zf-border)] rounded-2xl overflow-hidden relative shadow-2xl">
             {activeTab === 'trailer' && youtubeEmbed ? (
               <iframe
                 src={youtubeEmbed}
@@ -202,19 +319,18 @@ export function MovieDetailView({
                 referrerPolicy="no-referrer"
               />
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-3">
-                <div className="w-12 h-12 rounded-xl bg-[#171A21] border border-white/[0.08] flex items-center justify-center text-zinc-500">
+              <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-3 bg-[#0E1016]">
+                <div className="w-12 h-12 rounded-xl bg-[#171A23] border border-white/10 flex items-center justify-center text-zinc-400">
                   <Film className="w-5 h-5" />
                 </div>
                 <div className="max-w-md space-y-1">
-                  <p className="font-display text-base font-semibold text-zinc-200">
+                  <p className="font-display text-base font-semibold text-zinc-100">
                     {activeTab === 'trailer'
                       ? 'Trailer indisponibil momentan'
-                      : 'Sursa de vizionare nu este disponibilă'}
+                      : 'Sursa video este în curs de actualizare'}
                   </p>
-                  <p className="text-sm text-zinc-500">
-                    Adaugă linkul de vizionare (.m3u8, .mp4 sau embed) sau trailerul YouTube din
-                    panoul de administrare.
+                  <p className="text-xs text-zinc-400">
+                    Poți lăsa un comentariu mai jos sau solicita filmul în secțiunea Cere un film.
                   </p>
                 </div>
               </div>
@@ -223,117 +339,331 @@ export function MovieDetailView({
         )}
       </section>
 
-      {/* Movie Metadata & Synopsis */}
-      <section className="grid grid-cols-1 md:grid-cols-[200px_1fr] gap-8 border-t border-white/[0.08] pt-8">
-        <div className="max-w-[200px] w-full mx-auto md:mx-0">
-          <PosterThumbnail src={movie.posterUrl} alt={movie.title} size="lg" />
+      {/* Title, Badges & Genre Pills (SiteFilme Layout) */}
+      <section className="space-y-3.5">
+        <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--zf-text)] [text-wrap:balance]">
+          {movie.title}
+        </h1>
+
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-xs sm:text-sm text-[var(--zf-muted)]">
+          {movie.rating > 0 && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#f5b800] text-[#111318] font-extrabold text-xs tracking-tight">
+              IMDb {movie.rating.toFixed(1)}
+            </span>
+          )}
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--zf-border-strong)] bg-[var(--zf-surface)] text-[var(--zf-text)] font-bold text-xs">
+            1080p
+          </span>
+          {movie.year > 0 && (
+            <span className="font-mono tabular-nums font-medium text-[var(--zf-text-soft)]">
+              {movie.year}
+            </span>
+          )}
+          {formattedDuration && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5" />
+                {formattedDuration}
+              </span>
+            </>
+          )}
+          {engagement.views > 0 && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                <Eye className="w-3.5 h-3.5" />
+                {engagement.views.toLocaleString('ro-RO')}
+              </span>
+            </>
+          )}
         </div>
 
-        <div className="space-y-5 min-w-0">
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-100 [text-wrap:balance]">
-              {movie.title}
-            </h1>
-
-            <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-zinc-400">
-              <span className="font-mono tabular-nums text-zinc-200">{movie.year}</span>
-              {movie.duration > 0 && (
-                <>
-                  <span aria-hidden="true" className="text-zinc-600">
-                    ·
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                    <Clock className="w-3.5 h-3.5 text-zinc-500" />
-                    {movie.duration} min
-                  </span>
-                </>
-              )}
-              {movie.rating > 0 && (
-                <>
-                  <span aria-hidden="true" className="text-zinc-600">
-                    ·
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-mono tabular-nums text-amber-400 font-medium">
-                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                    {movie.rating.toFixed(1)} / 10
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Clickable genre filter buttons */}
-          {movie.genres.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              {movie.genres.map((genre) => (
+        {/* Genre Pills */}
+        {movie.genres.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {movie.genres.map((genre) =>
+              onSelectGenre ? (
                 <button
                   key={genre}
                   type="button"
                   onClick={() => onSelectGenre(genre)}
-                  className="px-3 py-1 text-xs font-medium text-zinc-300 bg-[#171A21] hover:bg-rose-600/20 hover:text-rose-200 border border-white/[0.08] hover:border-rose-500/40 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--zf-surface)] border border-[var(--zf-border)] text-[var(--zf-text-soft)] hover:border-[#f5b800]/60 hover:text-[#f5b800] transition-colors cursor-pointer"
                 >
                   {genre}
                 </button>
-              ))}
-            </div>
-          )}
-
-          {/* Description */}
-          {movie.description ? (
-            <p className="text-base text-zinc-300 leading-relaxed max-w-3xl">
-              {movie.description}
-            </p>
-          ) : (
-            <p className="text-sm text-zinc-500 italic">
-              Nu există încă o descriere pentru acest film.
-            </p>
-          )}
-
-          {/* Cast */}
-          {movie.cast && (
-            <div className="border-t border-white/[0.06] pt-4">
-              <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 mb-1">
-                <Users className="w-3.5 h-3.5" />
-                <span>Distribuție</span>
-              </div>
-              <p className="text-sm text-zinc-300 leading-relaxed">{movie.cast}</p>
-            </div>
-          )}
-        </div>
+              ) : (
+                <Link
+                  key={genre}
+                  href={`/?gen=${encodeURIComponent(genre)}`}
+                  className="px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--zf-surface)] border border-[var(--zf-border)] text-[var(--zf-text-soft)] hover:border-[#f5b800]/60 hover:text-[#f5b800] transition-colors"
+                >
+                  {genre}
+                </Link>
+              )
+            )}
+          </div>
+        )}
       </section>
 
-      {/* Similar movies */}
-      {similarMovies.length > 0 && (
-        <section className="border-t border-white/[0.08] pt-8 space-y-5">
-          <h2 className="font-display text-lg font-semibold text-zinc-100">
-            Filme similare
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-            {similarMovies.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  onSelectMovie(item);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="group text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/60 rounded-lg cursor-pointer"
-              >
-                <div className="overflow-hidden rounded-lg transition-transform duration-200 group-hover:scale-[1.02]">
-                  <PosterThumbnail src={item.posterUrl} alt={item.title} size="lg" />
+      {/* 5-Column Action Bar (Îmi place, Nu-mi place, Favorite, Trailer, Distribuie) */}
+      <section
+        aria-label="Acțiuni film"
+        className="grid grid-cols-5 gap-2 py-2.5 px-2 rounded-2xl bg-[var(--zf-surface)] border border-[var(--zf-border)]"
+      >
+        <button
+          type="button"
+          onClick={() => handleReaction('like')}
+          disabled={reacting}
+          className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl transition-colors cursor-pointer ${
+            engagement.userReaction === 'like'
+              ? 'bg-[#f5b800]/15 text-[#f5b800]'
+              : 'text-[var(--zf-text-soft)] hover:bg-[var(--zf-surface-2)]'
+          }`}
+        >
+          <ThumbsUp className="w-4 h-4 sm:w-5 sm:h-5" />
+          <span className="text-[11px] sm:text-xs font-medium text-center leading-tight">
+            Îmi place {engagement.likes > 0 ? `(${engagement.likes})` : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleReaction('dislike')}
+          disabled={reacting}
+          className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl transition-colors cursor-pointer ${
+            engagement.userReaction === 'dislike'
+              ? 'bg-rose-500/15 text-rose-400'
+              : 'text-[var(--zf-text-soft)] hover:bg-[var(--zf-surface-2)]'
+          }`}
+        >
+          <ThumbsDown className="w-4 h-4 sm:w-5 sm:h-5" />
+          <span className="text-[11px] sm:text-xs font-medium text-center leading-tight">
+            Nu-mi place {engagement.dislikes > 0 ? `(${engagement.dislikes})` : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleToggleFavorite}
+          className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl transition-colors cursor-pointer ${
+            isFavorite
+              ? 'bg-[#f5b800]/15 text-[#f5b800]'
+              : 'text-[var(--zf-text-soft)] hover:bg-[var(--zf-surface-2)]'
+          }`}
+        >
+          <Heart className={`w-4 h-4 sm:w-5 sm:h-5 ${isFavorite ? 'fill-[#f5b800]' : ''}`} />
+          <span className="text-[11px] sm:text-xs font-medium text-center leading-tight">
+            {isFavorite ? 'Salvat' : 'Favorite'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleTrailerClick}
+          className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl transition-colors cursor-pointer ${
+            activeTab === 'trailer'
+              ? 'bg-[#f5b800]/15 text-[#f5b800]'
+              : 'text-[var(--zf-text-soft)] hover:bg-[var(--zf-surface-2)]'
+          }`}
+        >
+          <Youtube className="w-4 h-4 sm:w-5 sm:h-5" />
+          <span className="text-[11px] sm:text-xs font-medium text-center leading-tight">
+            Trailer
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleShare}
+          className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl transition-colors cursor-pointer ${
+            copiedShare
+              ? 'bg-emerald-500/15 text-emerald-400'
+              : 'text-[var(--zf-text-soft)] hover:bg-[var(--zf-surface-2)]'
+          }`}
+        >
+          {copiedShare ? (
+            <Check className="w-4 h-4 sm:w-5 sm:h-5" />
+          ) : (
+            <Share2 className="w-4 h-4 sm:w-5 sm:h-5" />
+          )}
+          <span className="text-[11px] sm:text-xs font-medium text-center leading-tight">
+            {copiedShare ? 'Copiat!' : 'Distribuie'}
+          </span>
+        </button>
+      </section>
+
+      {/* Despre film Card (Synopsis + Metadata Grid + Cast Avatars) */}
+      <section className="rounded-2xl bg-[var(--zf-surface)] border border-[var(--zf-border)] p-5 sm:p-6 space-y-5">
+        <h2 className="font-display text-base sm:text-lg font-bold text-[var(--zf-text)]">
+          Despre film
+        </h2>
+
+        {movie.description ? (
+          <p className="text-sm sm:text-base text-[var(--zf-text-soft)] leading-relaxed">
+            {movie.description}
+          </p>
+        ) : (
+          <p className="text-sm text-[var(--zf-muted)] italic">
+            Nu există încă o descriere detaliată pentru acest film.
+          </p>
+        )}
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-[var(--zf-border)] text-xs sm:text-sm">
+          <div>
+            <p className="text-[var(--zf-muted)] text-xs">Nota IMDb</p>
+            <p className="font-semibold text-[var(--zf-text)] mt-0.5">
+              {movie.rating > 0 ? `${movie.rating.toFixed(1)} / 10` : 'N/A'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[var(--zf-muted)] text-xs">An lansare</p>
+            <p className="font-semibold text-[var(--zf-text)] mt-0.5">{movie.year || 'N/A'}</p>
+          </div>
+          <div>
+            <p className="text-[var(--zf-muted)] text-xs">Durată</p>
+            <p className="font-semibold text-[var(--zf-text)] mt-0.5">
+              {formattedDuration || 'N/A'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[var(--zf-muted)] text-xs">Gen</p>
+            <p className="font-semibold text-[var(--zf-text)] mt-0.5 truncate">
+              {movie.genres.join(', ') || 'Film'}
+            </p>
+          </div>
+        </div>
+
+        {/* Actori horizontal circular avatars */}
+        {castList.length > 0 && (
+          <div className="pt-3 border-t border-[var(--zf-border)] space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--zf-muted)]">
+              Actori
+            </h3>
+            <div className="flex items-start gap-4 overflow-x-auto no-scrollbar pb-1">
+              {castList.map((actor) => (
+                <div
+                  key={actor}
+                  className="flex flex-col items-center gap-1.5 w-20 shrink-0 text-center"
+                >
+                  <div className="w-12 h-12 rounded-full bg-[var(--zf-surface-2)] border-2 border-[#f5b800]/50 flex items-center justify-center text-xs font-bold text-[#f5b800]">
+                    {getInitials(actor)}
+                  </div>
+                  <span className="text-[11px] leading-tight text-[var(--zf-text-soft)] line-clamp-2">
+                    {actor}
+                  </span>
                 </div>
-                <p className="mt-2.5 text-sm font-medium text-zinc-200 group-hover:text-white truncate">
-                  {item.title}
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Urmează Card */}
+      {nextUpMovie && (
+        <section className="space-y-3">
+          <h2 className="font-display text-base sm:text-lg font-bold text-[var(--zf-text)]">
+            Urmează
+          </h2>
+          <div className="rounded-2xl bg-[var(--zf-surface)] border border-[var(--zf-border)] p-3.5 sm:p-4 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-14 shrink-0">
+                <PosterThumbnail src={nextUpMovie.posterUrl} alt={nextUpMovie.title} size="sm" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <p className="font-display text-sm sm:text-base font-bold text-[var(--zf-text)] truncate">
+                  {nextUpMovie.title}
                 </p>
-                <p className="mt-0.5 text-xs text-zinc-500 font-mono tabular-nums">
-                  {item.year}
-                  {item.rating > 0 ? ` · ★ ${item.rating.toFixed(1)}` : ''}
+                <p className="text-xs text-[var(--zf-muted)] flex items-center gap-1.5">
+                  <span>{nextUpMovie.year}</span>
+                  {nextUpMovie.rating > 0 && (
+                    <>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-0.5 text-[#f5b800] font-semibold">
+                        <Star className="w-3 h-3 fill-[#f5b800]" />
+                        {nextUpMovie.rating.toFixed(1)}
+                      </span>
+                    </>
+                  )}
                 </p>
+              </div>
+            </div>
+
+            {onSelectMovie ? (
+              <button
+                type="button"
+                onClick={() => onSelectMovie(nextUpMovie)}
+                className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-[#f5b800] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Vezi filmul
+                <ArrowRight className="w-4 h-4" />
               </button>
-            ))}
+            ) : (
+              <Link
+                href={`/film/${encodeURIComponent(nextUpMovie.slug)}`}
+                className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-[#f5b800] hover:underline whitespace-nowrap shrink-0"
+              >
+                Vezi filmul
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            )}
           </div>
         </section>
       )}
+
+      {/* Filme asemănătoare */}
+      {moreSimilar.length > 0 && (
+        <section className="space-y-3.5">
+          <h2 className="font-display text-base sm:text-lg font-bold text-[var(--zf-text)]">
+            Filme asemănătoare
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3.5">
+            {moreSimilar.map((item) => {
+              const cardBody = (
+                <>
+                  <div className="relative rounded-xl overflow-hidden transition-transform duration-200 group-hover:scale-[1.03]">
+                    <PosterThumbnail src={item.posterUrl} alt={item.title} size="lg" />
+                    {item.rating > 0 && (
+                      <span className="absolute top-2 left-2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/80 text-[#f5b800] text-[11px] font-bold">
+                        ★ {item.rating.toFixed(1)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-2 text-xs sm:text-sm font-semibold text-[var(--zf-text)] group-hover:text-[#f5b800] transition-colors truncate">
+                    {item.title}
+                  </p>
+                  <p className="text-[11px] text-[var(--zf-muted)]">
+                    {item.year}
+                    {item.rating > 0 ? ` · ★ ${item.rating.toFixed(1)}` : ''}
+                  </p>
+                </>
+              );
+
+              return onSelectMovie ? (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectMovie(item)}
+                  className="group text-left cursor-pointer"
+                >
+                  {cardBody}
+                </button>
+              ) : (
+                <Link
+                  key={item.id}
+                  href={`/film/${encodeURIComponent(item.slug)}`}
+                  className="group block"
+                >
+                  {cardBody}
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Visitor Comments Section */}
+      <CommentsSection movieSlug={movie.slug} movieTitle={movie.title} />
     </div>
   );
 }

@@ -12,6 +12,8 @@ import {
   Loader2,
   LogOut,
   Menu,
+  MessageCircle,
+  MessageSquarePlus,
   Plus,
   Tags,
   X,
@@ -30,6 +32,8 @@ import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
 import { AccessDeniedScreen } from './AccessDeniedScreen';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 import { AdminCategoriesPanel } from './AdminCategoriesPanel';
+import { AdminCommentsPanel } from './AdminCommentsPanel';
+import { AdminRequestsPanel } from './AdminRequestsPanel';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LoginScreen } from './LoginScreen';
@@ -38,7 +42,7 @@ import { MovieForm, type MovieSubmitSubtitleOptions } from './MovieForm';
 import { readFileAsBase64, SubtitleManagerModal } from './SubtitleManagerModal';
 import { ToastNotification, type ToastMessage } from './ToastNotification';
 
-type ActiveView = 'dashboard' | 'categories' | 'analytics' | 'create' | 'edit';
+type ActiveView = 'dashboard' | 'categories' | 'comments' | 'requests' | 'analytics' | 'create' | 'edit';
 type AdminStatus = 'idle' | 'checking' | 'authorized' | 'denied';
 
 function extractFriendlyError(err: unknown, fallback: string): string {
@@ -74,6 +78,7 @@ function AdminAppInner() {
   const [movies, setMovies] = useState<Movie[]>([]);
   const [subtitlesMap, setSubtitlesMap] = useState<Record<string, SubtitlePublicInfo>>({});
   const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [subtitleMovie, setSubtitleMovie] = useState<Movie | null>(null);
   const [moviesLoading, setMoviesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -254,6 +259,21 @@ function AdminAppInner() {
               });
             void loadSubtitlesMap(firebaseUser);
             void loadCustomCategories(firebaseUser);
+            firebaseUser
+              .getIdToken()
+              .then((token) =>
+                fetch('/api/admin/requests', {
+                  headers: { Authorization: `Bearer ${token}` },
+                  cache: 'no-store',
+                })
+              )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d: { counts?: { pending?: number } } | null) => {
+                if (active && typeof d?.counts?.pending === 'number') {
+                  setPendingRequestsCount(d.counts.pending);
+                }
+              })
+              .catch(() => undefined);
             setMoviesLoading(true);
             fetchAllMovies()
               .then((list) => {
@@ -310,6 +330,20 @@ function AdminAppInner() {
 
   const openCategories = () => {
     setView('categories');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openComments = () => {
+    setView('comments');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openRequests = () => {
+    setView('requests');
     setEditingMovie(null);
     setFormServerError(null);
     setMobileMenuOpen(false);
@@ -460,11 +494,15 @@ function AdminAppInner() {
       ? 'Catalog filme'
       : view === 'categories'
         ? 'Categorii & Genuri'
-        : view === 'analytics'
-          ? 'Statistici utilizatori'
-          : view === 'create'
-            ? 'Adaugă film'
-            : 'Editează film';
+        : view === 'comments'
+          ? 'Comentarii'
+          : view === 'requests'
+            ? 'Cereri filme'
+            : view === 'analytics'
+              ? 'Statistici utilizatori'
+              : view === 'create'
+                ? 'Adaugă film'
+                : 'Editează film';
 
   return (
     <div className="min-h-screen bg-[#0A0B0E] text-zinc-100 flex">
@@ -527,6 +565,39 @@ function AdminAppInner() {
             >
               <Tags className="w-4 h-4 shrink-0" />
               Categorii & Genuri
+            </button>
+
+            <button
+              type="button"
+              onClick={openComments}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'comments'
+                  ? 'bg-white/[0.06] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              Comentarii
+            </button>
+
+            <button
+              type="button"
+              onClick={openRequests}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'requests'
+                  ? 'bg-white/[0.06] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <MessageSquarePlus className="w-4 h-4 shrink-0" />
+                Cereri filme
+              </span>
+              {pendingRequestsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-zinc-950 text-[10px] font-extrabold font-mono tabular-nums">
+                  {pendingRequestsCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -613,7 +684,11 @@ function AdminAppInner() {
           </div>
 
           <div className="shrink-0">
-            {view === 'dashboard' || view === 'analytics' || view === 'categories' ? (
+            {view === 'dashboard' ||
+            view === 'analytics' ||
+            view === 'categories' ||
+            view === 'comments' ||
+            view === 'requests' ? (
               <button
                 type="button"
                 onClick={openCreateForm}
@@ -656,6 +731,14 @@ function AdminAppInner() {
               customCategories={customCategories}
               onAddCategory={handleAddCustomCategory}
               onDeleteCategory={handleDeleteCustomCategory}
+            />
+          ) : view === 'comments' ? (
+            <AdminCommentsPanel onNotify={showToast} />
+          ) : view === 'requests' ? (
+            <AdminRequestsPanel
+              movies={movies}
+              onNotify={showToast}
+              onPendingCountChange={setPendingRequestsCount}
             />
           ) : view === 'analytics' ? (
             <AdminAnalyticsPanel onNotify={showToast} />

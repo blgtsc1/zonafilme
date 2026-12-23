@@ -1,23 +1,39 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { AnalyticsTracker } from '@/components/AnalyticsTracker';
 import { ENTITY_LINKS, SITE_URL } from '@/lib/serverCatalog';
 import './globals.css';
 
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: dark)', color: '#0A0B0F' },
+    { media: '(prefers-color-scheme: light)', color: '#F4F5F8' },
+  ],
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: 'ZonaFilme — Catalog Filme Online, Categorii & Player HLS',
+  title: 'ZonaFilme — Filme Online Subtitrate în Română HD',
   description:
-    'Descoperă și organizează filme pe categorii în ZonaFilme — aplicație web open-source cu metadate TMDB, căutare rapidă, player HLS securizat și panou de administrare.',
+    'Descoperă și vizionează filme online organizate pe genuri pe ZonaFilme — filtrare rapidă după gen, an și notă IMDb, topuri, comentarii, cereri de filme și player HLS.',
   keywords: [
     'ZonaFilme',
     'filme online',
+    'filme subtitrate in romana',
+    'filme HD',
     'catalog filme',
-    'TMDB',
-    'Next.js',
-    'Firebase',
-    'HLS player',
     'categorii filme',
+    'cere un film',
   ],
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+    shortcut: '/favicon.ico',
+  },
+  manifest: '/manifest.webmanifest',
   alternates: {
     canonical: `${SITE_URL}/`,
     types: {
@@ -36,19 +52,21 @@ export const metadata: Metadata = {
     },
   },
   openGraph: {
-    title: 'ZonaFilme — Catalog Filme Online, Categorii & Player HLS',
+    title: 'ZonaFilme — Filme Online Subtitrate în Română HD',
     description:
-      'Descoperă și organizează filme pe categorii în ZonaFilme — aplicație web open-source cu metadate TMDB, căutare rapidă și panou de administrare.',
+      'Catalog de filme online pe genuri, cu filtrare rapidă, comentarii, cereri de filme și player HLS cu subtitrare.',
     type: 'website',
     url: `${SITE_URL}/`,
     siteName: 'ZonaFilme',
     locale: 'ro_RO',
+    images: [{ url: `${SITE_URL}/icon-512.png`, width: 512, height: 512, alt: 'ZonaFilme' }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'ZonaFilme — Catalog Filme Online & Categorii',
+    title: 'ZonaFilme — Filme Online Subtitrate în Română HD',
     description:
-      'Catalog web de filme pe categorii cu metadate TMDB, player HLS SSRF-safe și panou dedicat de administrare.',
+      'Catalog de filme online pe genuri, cu filtrare rapidă, comentarii și cereri de filme.',
+    images: [`${SITE_URL}/icon-512.png`],
   },
 };
 
@@ -60,6 +78,7 @@ const ENTITY_GRAPH_JSON_LD = {
       '@id': `${SITE_URL}/#organization`,
       name: 'ZonaFilme',
       url: `${SITE_URL}/`,
+      logo: `${SITE_URL}/icon-512.png`,
       sameAs: [
         ENTITY_LINKS.github,
         ENTITY_LINKS.hfOrg,
@@ -75,6 +94,11 @@ const ENTITY_GRAPH_JSON_LD = {
       url: `${SITE_URL}/`,
       inLanguage: 'ro-RO',
       publisher: { '@id': `${SITE_URL}/#organization` },
+      potentialAction: {
+        '@type': 'SearchAction',
+        target: `${SITE_URL}/?q={search_term_string}`,
+        'query-input': 'required name=search_term_string',
+      },
     },
     {
       '@type': 'WebApplication',
@@ -96,10 +120,13 @@ const ENTITY_GRAPH_JSON_LD = {
   ],
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('zf_theme');var r=document.documentElement;if(t==='light'){r.classList.remove('dark');r.classList.add('light');}else{r.classList.remove('light');r.classList.add('dark');}}catch(e){}})();`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ro" className="dark">
+    <html lang="ro" className="dark" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link rel="me" href={ENTITY_LINKS.github} />
@@ -115,7 +142,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {/* eslint-disable-next-line @next/next/no-page-custom-font */}
         <link
           rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+          href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
         />
         <script
           type="application/ld+json"
@@ -124,7 +151,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body
         suppressHydrationWarning
-        className="bg-[#0A0B0E] text-zinc-100 font-sans antialiased selection:bg-rose-500/30 selection:text-rose-100"
+        className="font-sans antialiased selection:bg-[#f5b800]/30 selection:text-amber-100"
       >
         <AnalyticsTracker />
         {children}

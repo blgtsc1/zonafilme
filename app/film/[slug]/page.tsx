@@ -1,9 +1,13 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, Calendar, Clock, Film, Star } from 'lucide-react';
 import { MovieSlugTracker } from '@/components/AnalyticsTracker';
-import { fetchPublicCatalogServer, SITE_URL } from '@/lib/serverCatalog';
+import { FilmPageClient } from '@/components/FilmPageClient';
+import type { Movie } from '@/lib/movieTypes';
+import {
+  fetchPublicCatalogServer,
+  type PublicMovieRecord,
+  SITE_URL,
+} from '@/lib/serverCatalog';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,11 +15,46 @@ interface FilmPageProps {
   params: Promise<{ slug: string }>;
 }
 
+function toClientMovie(record: PublicMovieRecord): Movie {
+  return {
+    id: record.id,
+    title: record.title,
+    slug: record.slug,
+    year: record.year,
+    genres: record.genres,
+    duration: record.duration,
+    description: record.description,
+    cast: record.cast,
+    posterUrl: record.posterUrl,
+    trailerUrl: record.trailerUrl,
+    watchUrl: record.watchUrl || '',
+    rating: record.rating,
+    status: 'publicat',
+    tmdbId: record.tmdbId,
+    createdBy: '',
+    createdAt: null,
+    updatedAt: null,
+  };
+}
+
+async function resolveMovieBySlug(rawSlug: string) {
+  const decoded = decodeURIComponent(rawSlug || '').trim().toLowerCase();
+  let { movies } = await fetchPublicCatalogServer();
+  let found = movies.find((m) => m.slug.toLowerCase() === decoded);
+
+  if (!found) {
+    // Refresh once in case the movie was just published
+    const refreshed = await fetchPublicCatalogServer(true);
+    movies = refreshed.movies;
+    found = movies.find((m) => m.slug.toLowerCase() === decoded);
+  }
+
+  return { movie: found ?? null, movies };
+}
+
 export async function generateMetadata({ params }: FilmPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const decoded = decodeURIComponent(slug || '').trim().toLowerCase();
-  const { movies } = await fetchPublicCatalogServer();
-  const movie = movies.find((m) => m.slug.toLowerCase() === decoded);
+  const { movie } = await resolveMovieBySlug(slug);
 
   if (!movie) {
     return {
@@ -24,10 +63,10 @@ export async function generateMetadata({ params }: FilmPageProps): Promise<Metad
     };
   }
 
-  const title = `${movie.title}${movie.year ? ` (${movie.year})` : ''} — ZonaFilme`;
+  const title = `${movie.title}${movie.year ? ` (${movie.year})` : ''} — Film Online Subtitrat | ZonaFilme`;
   const description = (
     movie.description ||
-    `Detalii, genuri (${movie.genres.join(', ') || 'Film'}) și informații pentru ${movie.title} pe ZonaFilme.`
+    `Vizionează ${movie.title} online subtitrat în română (${movie.genres.join(', ') || 'Film'}) pe ZonaFilme.`
   ).slice(0, 160);
   const canonicalUrl = `${SITE_URL}/film/${encodeURIComponent(movie.slug)}`;
 
@@ -53,9 +92,7 @@ export async function generateMetadata({ params }: FilmPageProps): Promise<Metad
 
 export default async function FilmDetailPage({ params }: FilmPageProps) {
   const { slug } = await params;
-  const decoded = decodeURIComponent(slug || '').trim().toLowerCase();
-  const { movies } = await fetchPublicCatalogServer();
-  const movie = movies.find((m) => m.slug.toLowerCase() === decoded);
+  const { movie, movies } = await resolveMovieBySlug(slug);
 
   if (!movie) {
     notFound();
@@ -97,98 +134,16 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#0A0B0E] text-zinc-100">
+    <>
       <MovieSlugTracker slug={movie.slug} title={movie.title} />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <div className="max-w-5xl mx-auto px-4 sm:px-8 py-8 space-y-8">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2 text-sm text-zinc-400 hover:text-zinc-100 transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Înapoi la catalogul ZonaFilme
-        </Link>
-
-        <article className="grid grid-cols-1 md:grid-cols-[260px_1fr] gap-8 bg-[#12141A] border border-white/[0.08] rounded-2xl p-6 sm:p-8">
-          <div className="aspect-[2/3] rounded-xl overflow-hidden bg-[#171A21] flex items-center justify-center">
-            {movie.posterUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={movie.posterUrl}
-                alt={movie.title}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <Film className="w-12 h-12 text-zinc-600" />
-            )}
-          </div>
-
-          <div className="space-y-4">
-            <h1 className="text-2xl sm:text-4xl font-bold text-zinc-50 tracking-tight">
-              {movie.title}
-            </h1>
-
-            <div className="flex flex-wrap items-center gap-3 text-sm text-zinc-400">
-              {movie.year > 0 && (
-                <span className="inline-flex items-center gap-1.5">
-                  <Calendar className="w-4 h-4 text-rose-400" />
-                  {movie.year}
-                </span>
-              )}
-              {movie.duration > 0 && (
-                <span className="inline-flex items-center gap-1.5">
-                  <Clock className="w-4 h-4 text-rose-400" />
-                  {movie.duration} min
-                </span>
-              )}
-              {movie.rating > 0 && (
-                <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
-                  <Star className="w-4 h-4 fill-amber-400" />
-                  {movie.rating.toFixed(1)} / 10
-                </span>
-              )}
-            </div>
-
-            {movie.genres.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {movie.genres.map((g) => (
-                  <span
-                    key={g}
-                    className="px-2.5 py-1 rounded-lg bg-white/[0.05] border border-white/[0.08] text-xs text-zinc-200"
-                  >
-                    {g}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {movie.description && (
-              <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
-                {movie.description}
-              </p>
-            )}
-
-            {movie.cast && (
-              <p className="text-xs sm:text-sm text-zinc-400">
-                <strong className="text-zinc-200">Distribuție:</strong> {movie.cast}
-              </p>
-            )}
-
-            <div className="pt-2">
-              <Link
-                href="/"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold transition-colors"
-              >
-                <Film className="w-4 h-4" />
-                Deschide în catalogul interactiv
-              </Link>
-            </div>
-          </div>
-        </article>
-      </div>
-    </div>
+      <FilmPageClient
+        initialMovie={toClientMovie(movie)}
+        initialCatalog={movies.map(toClientMovie)}
+      />
+    </>
   );
 }

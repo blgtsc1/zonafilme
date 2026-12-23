@@ -22,7 +22,7 @@ export function PosterThumbnail({ src, alt, size = 'sm' }: PosterThumbnailProps)
   if (!showImage) {
     return (
       <div
-        className={`${dimensions} bg-gradient-to-b from-[#1A1D26] to-[#12141B] border border-white/[0.08] flex flex-col items-center justify-center text-zinc-500 select-none overflow-hidden px-2 text-center`}
+        className={`${dimensions} bg-[var(--zf-surface-2)] border border-[var(--zf-border)] flex flex-col items-center justify-center text-[var(--zf-muted)] select-none overflow-hidden px-2 text-center`}
       >
         <Film className={size === 'lg' ? 'w-8 h-8 text-zinc-600 mb-2' : 'w-4 h-4 text-zinc-600'} />
         {size === 'lg' && (
@@ -36,7 +36,7 @@ export function PosterThumbnail({ src, alt, size = 'sm' }: PosterThumbnailProps)
 
   return (
     <div
-      className={`${dimensions} bg-[#171A21] border border-white/[0.08] overflow-hidden relative`}
+      className={`${dimensions} bg-[var(--zf-surface-2)] border border-[var(--zf-border)] overflow-hidden relative`}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img

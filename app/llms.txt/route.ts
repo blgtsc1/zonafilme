@@ -26,7 +26,8 @@ export async function GET() {
     `- Ultima actualizare: ${today}`,
     '',
     '## Secțiuni principale',
-    `- [Catalog Filme](${SITE_URL}/): Vitrină publică cu carusel spotlight, filtrare pe categorii, sortare (recente, an, rating, alfabetic) și căutare instant.`,
+    `- [Catalog Filme](${SITE_URL}/): Vitrină publică cu filtrare avansată (gen, an, IMDb minim, ordonare), topuri (cele mai vizionate & apreciate), favorite și istoric.`,
+    `- [Cere un film](${SITE_URL}/cere-film): Secțiune publică unde vizitatorii pot propune și vota filme noi pentru catalog.`,
     `- [Flux RSS 2.0](${SITE_URL}/rss.xml): Actualizări automate cu ultimele filme publicate în catalog.`,
     `- [Sitemap XML](${SITE_URL}/sitemap.xml): Index XML complet al paginilor publice și fișelor de filme.`,
   ];
