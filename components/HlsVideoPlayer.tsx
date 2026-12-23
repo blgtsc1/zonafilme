@@ -31,6 +31,7 @@ interface HlsVideoPlayerProps {
   sourceType: 'hls' | 'video';
   externalSubtitle?: ExternalSubtitleTrack | null;
   onPlaybackStart?: () => void;
+  onDurationDetected?: (durationSeconds: number) => void;
 }
 
 interface VttCue {
@@ -111,17 +112,23 @@ export function HlsVideoPlayer({
   sourceType,
   externalSubtitle,
   onPlaybackStart,
+  onDurationDetected,
 }: HlsVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const hideControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onPlaybackStartRef = useRef(onPlaybackStart);
+  const onDurationDetectedRef = useRef(onDurationDetected);
   const hasReportedPlayRef = useRef(false);
 
   useEffect(() => {
     onPlaybackStartRef.current = onPlaybackStart;
   }, [onPlaybackStart]);
+
+  useEffect(() => {
+    onDurationDetectedRef.current = onDurationDetected;
+  }, [onDurationDetected]);
 
   useEffect(() => {
     hasReportedPlayRef.current = false;
@@ -423,11 +430,15 @@ export function HlsVideoPlayer({
     const onCanPlay = () => setIsBuffering(false);
     const onTimeUpdate = () => setCurrentTime(video.currentTime || 0);
     const onLoadedMetadata = () => {
-      setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+      const dur = Number.isFinite(video.duration) ? video.duration : 0;
+      setDuration(dur);
+      if (dur > 0) onDurationDetectedRef.current?.(dur);
       setIsBuffering(false);
     };
     const onDurationChange = () => {
-      setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+      const dur = Number.isFinite(video.duration) ? video.duration : 0;
+      setDuration(dur);
+      if (dur > 0) onDurationDetectedRef.current?.(dur);
     };
     const onProgress = () => {
       if (video.buffered.length > 0) {

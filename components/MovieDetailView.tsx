@@ -91,6 +91,7 @@ export function MovieDetailView({
   const [reacting, setReacting] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [detectedDurationMin, setDetectedDurationMin] = useState(0);
 
   const trackedMovieRef = useRef<string>('');
 
@@ -266,8 +267,17 @@ export function MovieDetailView({
   const nextUpMovie = similarMovies[0] ?? null;
   const moreSimilar = similarMovies.length > 1 ? similarMovies.slice(1, 7) : similarMovies;
 
+  const handleDurationDetected = useCallback((durationSeconds: number) => {
+    const mins = Math.round(durationSeconds / 60);
+    if (mins > 0) setDetectedDurationMin(mins);
+  }, []);
+
   const watchEmbedSrc = watchAsYoutube || (hasWatchUrl ? movie.watchUrl.trim() : null);
-  const formattedDuration = formatDurationRo(movie.duration);
+  const effectiveDurationMin = movie.duration > 0 ? movie.duration : detectedDurationMin;
+  const formattedDuration = formatDurationRo(effectiveDurationMin);
+  const cleanedDescription = useMemo(() => {
+    return (movie.description || '').replace(/^\s*despre\s+film\s*[:\-–—]?\s*/i, '').trim();
+  }, [movie.description]);
 
   return (
     <div className="space-y-7 pb-6">
@@ -297,6 +307,7 @@ export function MovieDetailView({
               sourceType={watchSourceType}
               externalSubtitle={activeExternalSubtitle}
               onPlaybackStart={handleMoviePlay}
+              onDurationDetected={handleDurationDetected}
             />
           </div>
         ) : (
@@ -499,9 +510,9 @@ export function MovieDetailView({
           Despre film
         </h2>
 
-        {movie.description ? (
+        {cleanedDescription ? (
           <p className="text-sm sm:text-base text-[var(--zf-text-soft)] leading-relaxed">
-            {movie.description}
+            {cleanedDescription}
           </p>
         ) : (
           <p className="text-sm text-[var(--zf-muted)] italic">
