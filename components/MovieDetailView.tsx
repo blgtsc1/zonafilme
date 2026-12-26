@@ -23,7 +23,7 @@ import {
   detectWatchSourceType,
   extractYouTubeEmbedUrl,
   isSafeExternalUrl,
-} from '@/lib/publicMovieService';
+} from '@/lib/mediaUrl';
 import {
   formatDurationRo,
   getFavoriteSlugs,

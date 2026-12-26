@@ -57,7 +57,16 @@ interface CatalogCache {
 }
 
 let catalogCache: CatalogCache | null = null;
-const CACHE_TTL_MS = 5 * 60 * 1000;
+let inFlightCatalogFetch: Promise<{
+  movies: PublicMovieRecord[];
+  genres: Array<{ name: string; count: number }>;
+}> | null = null;
+const FRESH_TTL_MS = 60 * 1000;
+const STALE_TTL_MS = 5 * 60 * 1000;
+
+export function invalidatePublicCatalogCache(): void {
+  catalogCache = null;
+}
 
 function readString(fields: Record<string, FirestoreFieldValue>, key: string): string {
   return String(fields[key]?.stringValue || '').trim();
@@ -82,14 +91,10 @@ function readStringArray(fields: Record<string, FirestoreFieldValue>, key: strin
     .filter(Boolean);
 }
 
-export async function fetchPublicCatalogServer(forceRefresh = false): Promise<{
+async function fetchPublicCatalogUncached(): Promise<{
   movies: PublicMovieRecord[];
   genres: Array<{ name: string; count: number }>;
 }> {
-  if (!forceRefresh && catalogCache && Date.now() - catalogCache.fetchedAt < CACHE_TTL_MS) {
-    return { movies: catalogCache.movies, genres: catalogCache.genres };
-  }
-
   const projectId = (
     process.env.FIREBASE_PROJECT_ID ||
     process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
@@ -190,6 +195,34 @@ export async function fetchPublicCatalogServer(forceRefresh = false): Promise<{
       ? { movies: catalogCache.movies, genres: catalogCache.genres }
       : { movies: [], genres: [] };
   }
+}
+
+export async function fetchPublicCatalogServer(forceRefresh = false): Promise<{
+  movies: PublicMovieRecord[];
+  genres: Array<{ name: string; count: number }>;
+}> {
+  const now = Date.now();
+  if (!forceRefresh && catalogCache) {
+    const age = now - catalogCache.fetchedAt;
+    if (age < FRESH_TTL_MS) {
+      return { movies: catalogCache.movies, genres: catalogCache.genres };
+    }
+    if (age < STALE_TTL_MS) {
+      if (!inFlightCatalogFetch) {
+        inFlightCatalogFetch = fetchPublicCatalogUncached().finally(() => {
+          inFlightCatalogFetch = null;
+        });
+      }
+      return { movies: catalogCache.movies, genres: catalogCache.genres };
+    }
+  }
+
+  if (forceRefresh || !inFlightCatalogFetch) {
+    inFlightCatalogFetch = fetchPublicCatalogUncached().finally(() => {
+      inFlightCatalogFetch = null;
+    });
+  }
+  return inFlightCatalogFetch;
 }
 
 export function escapeXml(str: string): string {

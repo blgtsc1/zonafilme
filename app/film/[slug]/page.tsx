@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { preconnect, prefetchDNS } from 'react-dom';
 import { MovieSlugTracker } from '@/components/AnalyticsTracker';
 import { FilmPageClient } from '@/components/FilmPageClient';
+import { detectWatchSourceType, extractSafeOrigin } from '@/lib/mediaUrl';
 import type { Movie } from '@/lib/movieTypes';
 import {
   fetchPublicCatalogServer,
@@ -98,6 +100,29 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
     notFound();
   }
 
+  // Warm DNS/TCP/TLS connections to video and poster origins during HTML streaming
+  const watchOrigin = extractSafeOrigin(movie.watchUrl);
+  const watchType = detectWatchSourceType(movie.watchUrl);
+  if (watchOrigin && (watchType === 'hls' || watchType === 'video' || watchType === 'embed')) {
+    prefetchDNS(watchOrigin);
+    preconnect(watchOrigin, { crossOrigin: 'anonymous' });
+  }
+  const posterOrigin = extractSafeOrigin(movie.posterUrl);
+  if (posterOrigin && posterOrigin !== watchOrigin) {
+    preconnect(posterOrigin);
+  }
+
+  // Serialize only the 8 similar movies needed by the page instead of the entire catalog
+  const others = movies.filter((m) => m.slug !== movie.slug);
+  const similarMovies = (() => {
+    if (movie.genres.length === 0) return others.slice(0, 8);
+    const genreSet = new Set(movie.genres.map((g) => g.toLowerCase()));
+    const matched = others.filter((m) =>
+      m.genres.some((g) => genreSet.has(g.toLowerCase()))
+    );
+    return (matched.length >= 2 ? matched : others).slice(0, 8);
+  })();
+
   const canonicalUrl = `${SITE_URL}/film/${encodeURIComponent(movie.slug)}`;
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -142,7 +167,7 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
       />
       <FilmPageClient
         initialMovie={toClientMovie(movie)}
-        initialCatalog={movies.map(toClientMovie)}
+        initialCatalog={similarMovies.map(toClientMovie)}
       />
     </>
   );

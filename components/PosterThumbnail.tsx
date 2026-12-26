@@ -7,9 +7,15 @@ interface PosterThumbnailProps {
   src?: string;
   alt: string;
   size?: 'sm' | 'lg';
+  priority?: boolean;
 }
 
-export function PosterThumbnail({ src, alt, size = 'sm' }: PosterThumbnailProps) {
+export function PosterThumbnail({
+  src,
+  alt,
+  size = 'sm',
+  priority = false,
+}: PosterThumbnailProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const trimmed = src?.trim() || '';
   const showImage = Boolean(trimmed && failedSrc !== trimmed);
@@ -43,7 +49,9 @@ export function PosterThumbnail({ src, alt, size = 'sm' }: PosterThumbnailProps)
         src={trimmed}
         alt={alt}
         referrerPolicy="no-referrer"
-        loading="lazy"
+        loading={priority ? 'eager' : 'lazy'}
+        fetchPriority={priority ? 'high' : undefined}
+        decoding="async"
         onError={() => setFailedSrc(trimmed)}
         className="w-full h-full object-cover"
       />

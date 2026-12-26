@@ -82,6 +82,31 @@ function parseVttCues(vttText: string): VttCue[] {
   return cues;
 }
 
+function findActiveCueText(cues: VttCue[], time: number): string {
+  if (cues.length === 0) return '';
+  let lo = 0;
+  let hi = cues.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cues[mid].start <= time) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  const matches: string[] = [];
+  for (let i = lo - 1; i >= 0; i--) {
+    const cue = cues[i];
+    if (time <= cue.end) {
+      matches.push(cue.text);
+    } else if (time - cue.start > 30) {
+      break;
+    }
+  }
+  if (matches.length <= 1) return matches[0] || '';
+  return matches.reverse().join('\n');
+}
+
 interface QualityLevel {
   index: number;
   label: string;
@@ -121,6 +146,13 @@ export function HlsVideoPlayer({
   const onPlaybackStartRef = useRef(onPlaybackStart);
   const onDurationDetectedRef = useRef(onDurationDetected);
   const hasReportedPlayRef = useRef(false);
+  const wantPlayRef = useRef(false);
+  const isResettingRef = useRef(false);
+  const controlsVisibleRef = useRef(true);
+  const lastTimeUpdateRef = useRef(0);
+  const lastBufferedUpdateRef = useRef(0);
+  const lastMoveTsRef = useRef(0);
+  const lastCueTextRef = useRef('');
 
   useEffect(() => {
     onPlaybackStartRef.current = onPlaybackStart;
@@ -154,7 +186,7 @@ export function HlsVideoPlayer({
   const [externalSubtitleEnabled, setExternalSubtitleEnabled] = useState<boolean>(true);
   const [subtitleOffsetSec, setSubtitleOffsetSec] = useState<number>(0);
   const [subtitleOsdText, setSubtitleOsdText] = useState<string>('');
-  const [preciseSubTime, setPreciseSubTime] = useState<number>(0);
+  const [activeCueText, setActiveCueText] = useState<string>('');
   const [subtitleSize, setSubtitleSize] = useState<'sm' | 'md' | 'lg' | 'xl'>(() => {
     if (typeof window === 'undefined') return 'md';
     try {
@@ -241,6 +273,8 @@ export function HlsVideoPlayer({
 
     let destroyed = false;
     let hls: Hls | null = null;
+    let lastMediaRecoveryAt = 0;
+    let lastAudioSwapAt = 0;
 
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -304,14 +338,22 @@ export function HlsVideoPlayer({
           // Progressive Fetch streaming: decodes and plays the first video frames as soon as
           // the first ~300 KB of a large (8-10 MB) .ts segment arrive instead of waiting 100%.
           progressive: true,
+          testBandwidth: false,
           startFragPrefetch: true,
           autoStartLoad: true,
           startPosition: 0,
-          maxBufferLength: 20,
-          maxMaxBufferLength: 45,
-          backBufferLength: 60,
+          startLevel: -1,
+          capLevelToPlayerSize: true,
+          abrEwmaDefaultEstimate: 1_500_000,
+          abrBandWidthFactor: 0.95,
+          abrBandWidthUpFactor: 0.7,
+          maxBufferLength: 30,
+          maxMaxBufferLength: 60,
+          maxBufferSize: 60 * 1000 * 1000,
+          backBufferLength: 30,
           maxBufferHole: 0.5,
-          nudgeOffset: 0.2,
+          highBufferWatchdogPeriod: 2,
+          nudgeOffset: 0.1,
           nudgeMaxRetry: 5,
           manifestLoadingTimeOut: 15_000,
           manifestLoadingMaxRetry: useProxy ? 1 : 2,
@@ -329,7 +371,9 @@ export function HlsVideoPlayer({
           if (destroyed) return;
           setErrorMessage(null);
           setErrorHint(null);
-          setIsBuffering(false);
+          if (!wantPlayRef.current || video.readyState >= 3) {
+            setIsBuffering(false);
+          }
 
           const seenHeights = new Set<number>();
           const parsedLevels: QualityLevel[] = [];
@@ -343,6 +387,10 @@ export function HlsVideoPlayer({
           parsedLevels.sort((a, b) => b.height - a.height);
           setQualities(parsedLevels);
           setActiveQuality(-1);
+
+          if (wantPlayRef.current && video.paused) {
+            video.play().catch(() => {});
+          }
         });
 
         hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
@@ -369,7 +417,21 @@ export function HlsVideoPlayer({
             hlsRef.current = null;
             diagnoseProxyFailure();
           } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            hls?.recoverMediaError();
+            const now = Date.now();
+            if (now - lastMediaRecoveryAt > 3000) {
+              lastMediaRecoveryAt = now;
+              hls?.recoverMediaError();
+            } else if (now - lastAudioSwapAt > 5000) {
+              lastAudioSwapAt = now;
+              hls?.swapAudioCodec();
+              hls?.recoverMediaError();
+            } else {
+              setIsBuffering(false);
+              setErrorMessage('A apărut o eroare la decodarea fluxului video.');
+              setErrorHint('Încearcă să reîncarci playerul sau verifică sursa filmului.');
+              hls?.destroy();
+              hlsRef.current = null;
+            }
           } else {
             setIsBuffering(false);
             setErrorMessage('A apărut o eroare la decodarea fluxului video.');
@@ -398,6 +460,7 @@ export function HlsVideoPlayer({
 
     return () => {
       destroyed = true;
+      isResettingRef.current = true;
       video.removeEventListener('error', handleNativeError);
       if (hls) {
         hls.destroy();
@@ -405,19 +468,47 @@ export function HlsVideoPlayer({
       }
       video.removeAttribute('src');
       video.load();
+      isResettingRef.current = false;
     };
   }, [src, effectiveSrc, sourceType, useProxy, reloadNonce]);
+
+  useEffect(() => {
+    controlsVisibleRef.current = showControls || !isPlaying;
+  }, [showControls, isPlaying]);
 
   // Video element events
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
+    const syncTimelineFromVideo = () => {
+      const nextTime = video.currentTime || 0;
+      lastTimeUpdateRef.current = nextTime;
+      setCurrentTime(nextTime);
+      if (video.buffered.length > 0) {
+        const nextBuffered = video.buffered.end(video.buffered.length - 1);
+        lastBufferedUpdateRef.current = nextBuffered;
+        setBufferedEnd(nextBuffered);
+      }
+    };
+
     const onPlay = () => {
       setIsPlaying(true);
       setHasStarted(true);
     };
-    const onPause = () => setIsPlaying(false);
+    const onPause = () => {
+      if (!isResettingRef.current) {
+        wantPlayRef.current = false;
+      }
+      setIsPlaying(false);
+      syncTimelineFromVideo();
+    };
+    const onEnded = () => {
+      wantPlayRef.current = false;
+      setIsPlaying(false);
+      setIsBuffering(false);
+      syncTimelineFromVideo();
+    };
     const onWaiting = () => setIsBuffering(true);
     const onPlaying = () => {
       setIsBuffering(false);
@@ -427,13 +518,30 @@ export function HlsVideoPlayer({
         onPlaybackStartRef.current?.();
       }
     };
-    const onCanPlay = () => setIsBuffering(false);
-    const onTimeUpdate = () => setCurrentTime(video.currentTime || 0);
+    const onCanPlay = () => {
+      setIsBuffering(false);
+      if (wantPlayRef.current && video.paused) {
+        video.play().catch(() => {});
+      }
+    };
+    const onTimeUpdate = () => {
+      if (!controlsVisibleRef.current) return;
+      const next = video.currentTime || 0;
+      if (Math.abs(next - lastTimeUpdateRef.current) >= 0.5) {
+        lastTimeUpdateRef.current = next;
+        setCurrentTime(next);
+      }
+    };
     const onLoadedMetadata = () => {
       const dur = Number.isFinite(video.duration) ? video.duration : 0;
       setDuration(dur);
       if (dur > 0) onDurationDetectedRef.current?.(dur);
-      setIsBuffering(false);
+      if (!wantPlayRef.current || video.readyState >= 3) {
+        setIsBuffering(false);
+      }
+      if (wantPlayRef.current && video.paused) {
+        video.play().catch(() => {});
+      }
     };
     const onDurationChange = () => {
       const dur = Number.isFinite(video.duration) ? video.duration : 0;
@@ -441,8 +549,11 @@ export function HlsVideoPlayer({
       if (dur > 0) onDurationDetectedRef.current?.(dur);
     };
     const onProgress = () => {
-      if (video.buffered.length > 0) {
-        setBufferedEnd(video.buffered.end(video.buffered.length - 1));
+      if (!controlsVisibleRef.current || video.buffered.length === 0) return;
+      const next = video.buffered.end(video.buffered.length - 1);
+      if (Math.abs(next - lastBufferedUpdateRef.current) >= 1 || next >= (video.duration || 0)) {
+        lastBufferedUpdateRef.current = next;
+        setBufferedEnd(next);
       }
     };
     const onVolumeChange = () => {
@@ -452,6 +563,7 @@ export function HlsVideoPlayer({
 
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
+    video.addEventListener('ended', onEnded);
     video.addEventListener('waiting', onWaiting);
     video.addEventListener('playing', onPlaying);
     video.addEventListener('canplay', onCanPlay);
@@ -464,6 +576,7 @@ export function HlsVideoPlayer({
     return () => {
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
+      video.removeEventListener('ended', onEnded);
       video.removeEventListener('waiting', onWaiting);
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('canplay', onCanPlay);
@@ -485,12 +598,31 @@ export function HlsVideoPlayer({
   }, []);
 
   const revealControlsTemporarily = useCallback(() => {
+    const now = performance.now();
+    if (controlsVisibleRef.current && now - lastMoveTsRef.current < 150) {
+      return;
+    }
+    lastMoveTsRef.current = now;
+
+    if (!controlsVisibleRef.current && videoRef.current) {
+      const nextTime = videoRef.current.currentTime || 0;
+      lastTimeUpdateRef.current = nextTime;
+      setCurrentTime(nextTime);
+      if (videoRef.current.buffered.length > 0) {
+        const nextBuffered = videoRef.current.buffered.end(videoRef.current.buffered.length - 1);
+        lastBufferedUpdateRef.current = nextBuffered;
+        setBufferedEnd(nextBuffered);
+      }
+    }
+
+    controlsVisibleRef.current = true;
     setShowControls(true);
     if (hideControlsTimerRef.current) {
       clearTimeout(hideControlsTimerRef.current);
     }
     hideControlsTimerRef.current = setTimeout(() => {
       if (videoRef.current && !videoRef.current.paused) {
+        controlsVisibleRef.current = false;
         setShowControls(false);
         setOpenMenu('none');
       }
@@ -511,11 +643,18 @@ export function HlsVideoPlayer({
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (video.paused) {
+    if (video.paused && !wantPlayRef.current) {
+      wantPlayRef.current = true;
+      setHasStarted(true);
+      if (video.readyState < 3) {
+        setIsBuffering(true);
+      }
       video.play().catch(() => {
-        // autoplay/play rejected
+        // Auto-resumes from MANIFEST_PARSED / canplay if still loading
       });
     } else {
+      wantPlayRef.current = false;
+      setIsBuffering(false);
       video.pause();
     }
     revealControlsTemporarily();
@@ -527,6 +666,7 @@ export function HlsVideoPlayer({
       if (!video) return;
       const target = Math.max(0, Math.min(video.duration || 0, (video.currentTime || 0) + deltaSeconds));
       video.currentTime = target;
+      lastTimeUpdateRef.current = target;
       setCurrentTime(target);
       revealControlsTemporarily();
     },
@@ -538,6 +678,7 @@ export function HlsVideoPlayer({
     if (!video) return;
     const nextTime = Number(e.target.value);
     video.currentTime = nextTime;
+    lastTimeUpdateRef.current = nextTime;
     setCurrentTime(nextTime);
   };
 
@@ -604,41 +745,52 @@ export function HlsVideoPlayer({
   const hasExternalSubtitle = Boolean(externalSubtitle && activeExternalCues.length > 0);
   const isExternalSubActive = hasExternalSubtitle && externalSubtitleEnabled && activeSubtitle === -1;
 
-  // High-precision 60fps subtitle clock while playing so cues match speech with zero timeupdate lag
+  // High-precision 60fps subtitle clock without React re-render spam:
+  // checks video.currentTime every frame via O(log n) lookup and ONLY triggers a React state
+  // update when the displayed subtitle line actually changes.
   useEffect(() => {
-    if (!isPlaying || !isExternalSubActive) return;
+    if (!isExternalSubActive) {
+      if (lastCueTextRef.current !== '') {
+        lastCueTextRef.current = '';
+        setActiveCueText('');
+      }
+      return;
+    }
+
+    const syncCueNow = () => {
+      const video = videoRef.current;
+      const t = (video ? video.currentTime : 0) - subtitleOffsetSec;
+      const next = findActiveCueText(activeExternalCues, t);
+      if (next !== lastCueTextRef.current) {
+        lastCueTextRef.current = next;
+        setActiveCueText(next);
+      }
+    };
+
+    syncCueNow();
+
+    const video = videoRef.current;
+    video?.addEventListener('seeked', syncCueNow);
+
+    if (!isPlaying) {
+      return () => {
+        video?.removeEventListener('seeked', syncCueNow);
+      };
+    }
+
     let rafId = 0;
     const tick = () => {
-      const video = videoRef.current;
-      if (video) {
-        setPreciseSubTime(video.currentTime || 0);
-      }
+      syncCueNow();
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);
     return () => {
       window.cancelAnimationFrame(rafId);
+      video?.removeEventListener('seeked', syncCueNow);
     };
-  }, [isPlaying, isExternalSubActive]);
+  }, [isPlaying, isExternalSubActive, activeExternalCues, subtitleOffsetSec]);
 
-  const effectiveVideoTime = isPlaying && isExternalSubActive ? preciseSubTime : currentTime;
-
-  const activeCueText = (() => {
-    if (!isExternalSubActive) return '';
-    // Sign convention matches server permanent offset:
-    //   +offsetSec -> subtitle appears LATER (subtract from video time when querying cue timestamps)
-    //   -offsetSec -> subtitle appears EARLIER (add to video time when querying cue timestamps)
-    const t = effectiveVideoTime - subtitleOffsetSec;
-    const matches: string[] = [];
-    for (const cue of activeExternalCues) {
-      if (t >= cue.start && t <= cue.end) {
-        matches.push(cue.text);
-      } else if (cue.start > t) {
-        break;
-      }
-    }
-    return matches.join('\n');
-  })();
+  const displayedCueText = isExternalSubActive ? activeCueText : '';
 
   const subtitleTextSizeClass = isFullscreen
     ? subtitleSize === 'sm'
@@ -665,6 +817,7 @@ export function HlsVideoPlayer({
   };
 
   const handleRetry = () => {
+    wantPlayRef.current = true;
     setErrorMessage(null);
     setErrorHint(null);
     setUseProxy(false);
@@ -718,6 +871,7 @@ export function HlsVideoPlayer({
       onMouseMove={revealControlsTemporarily}
       onMouseLeave={() => {
         if (isPlaying) {
+          controlsVisibleRef.current = false;
           setShowControls(false);
           setOpenMenu('none');
         }
@@ -732,7 +886,7 @@ export function HlsVideoPlayer({
         onClick={togglePlay}
         onDoubleClick={toggleFullscreen}
         aria-label={`Player video ${title}`}
-        className="w-full h-full object-contain bg-black cursor-pointer"
+        className="w-full h-full object-contain bg-black cursor-pointer transform-gpu"
       />
 
       {/* Temporary Subtitle Sync / Toggle OSD Badge */}
@@ -743,7 +897,7 @@ export function HlsVideoPlayer({
       )}
 
       {/* Custom External Subtitle Overlay */}
-      {activeCueText && !errorMessage && (
+      {displayedCueText && !errorMessage && (
         <div
           aria-live="off"
           className={`absolute inset-x-4 sm:inset-x-8 z-15 flex justify-center pointer-events-none transition-all duration-200 ${
@@ -753,7 +907,7 @@ export function HlsVideoPlayer({
           <span
             className={`max-w-[92%] px-4 py-2 rounded-lg bg-black/75 text-white font-semibold tracking-wide text-center leading-snug whitespace-pre-line [text-shadow:0_2px_4px_rgba(0,0,0,0.95)] ${subtitleTextSizeClass}`}
           >
-            {activeCueText}
+            {displayedCueText}
           </span>
         </div>
       )}

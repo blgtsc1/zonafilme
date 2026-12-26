@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { MovieEngagementStats } from '@/lib/communityTypes';
 import { MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
-import { fetchPublishedMovies } from '@/lib/publicMovieService';
+
 import { getFavoriteSlugs, getWatchHistory } from '@/lib/userLibrary';
 import { ErrorBoundary } from './ErrorBoundary';
 import { PosterThumbnail } from './PosterThumbnail';
@@ -55,11 +55,16 @@ function extractCanonicalGenres(
   return Array.from(matched);
 }
 
-function PublicStorefrontInner() {
-  const [movies, setMovies] = useState<Movie[]>([]);
+interface PublicStorefrontProps {
+  initialMovies?: Movie[];
+}
+
+function PublicStorefrontInner({ initialMovies }: PublicStorefrontProps) {
+  const hasInitialMovies = Array.isArray(initialMovies) && initialMovies.length > 0;
+  const [movies, setMovies] = useState<Movie[]>(initialMovies ?? []);
   const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [statsMap, setStatsMap] = useState<Record<string, MovieEngagementStats>>({});
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!hasInitialMovies);
   const [error, setError] = useState<string | null>(null);
 
   // Active applied filters
@@ -111,6 +116,7 @@ function PublicStorefrontInner() {
     setLoading(true);
     setError(null);
     try {
+      const { fetchPublishedMovies } = await import('@/lib/publicMovieService');
       const list = await fetchPublishedMovies();
       setMovies(list);
     } catch {
@@ -123,18 +129,21 @@ function PublicStorefrontInner() {
   useEffect(() => {
     let active = true;
 
-    fetchPublishedMovies()
-      .then((list) => {
-        if (active) setMovies(list);
-      })
-      .catch(() => {
-        if (active) {
-          setError('Nu s-au putut încărca filmele momentan. Încearcă să reîncarci pagina.');
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    if (!hasInitialMovies) {
+      import('@/lib/publicMovieService')
+        .then(({ fetchPublishedMovies }) => fetchPublishedMovies())
+        .then((list) => {
+          if (active) setMovies(list);
+        })
+        .catch(() => {
+          if (active) {
+            setError('Nu s-au putut încărca filmele momentan. Încearcă să reîncarci pagina.');
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }
 
     fetch('/api/categories', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
@@ -157,7 +166,7 @@ function PublicStorefrontInner() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [hasInitialMovies]);
 
   const allowedGenreMatchers = useMemo(() => {
     const seen = new Set<string>();
@@ -947,10 +956,10 @@ function PublicStorefrontInner() {
   );
 }
 
-export function PublicStorefront() {
+export function PublicStorefront(props: PublicStorefrontProps) {
   return (
     <ErrorBoundary>
-      <PublicStorefrontInner />
+      <PublicStorefrontInner {...props} />
     </ErrorBoundary>
   );
 }
