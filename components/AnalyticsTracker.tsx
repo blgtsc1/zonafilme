@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { trackAnalyticsEvent } from '@/lib/analyticsClient';
+import { sendLiveStatsAction, sendLiveStatsBeacon } from '@/lib/liveStatsClient';
 
 export function AnalyticsTracker() {
   const pathname = usePathname() || '/';
@@ -28,20 +29,44 @@ export function AnalyticsTracker() {
       return;
     }
 
+    // Immediate live presence ping so the live stats bar updates right away
+    void sendLiveStatsAction({ action: 'presence' });
+
     let beatCount = 0;
     const maxBeats = 40;
-    const interval = window.setInterval(() => {
+    const analyticsInterval = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       beatCount += 1;
       if (beatCount > maxBeats) {
-        window.clearInterval(interval);
+        window.clearInterval(analyticsInterval);
         return;
       }
       trackAnalyticsEvent({ type: 'heartbeat', path: pathname });
     }, 45_000);
 
+    const presenceInterval = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void sendLiveStatsAction({ action: 'presence' });
+    }, 25_000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void sendLiveStatsAction({ action: 'presence' });
+      }
+    };
+
+    const onPageHide = () => {
+      sendLiveStatsBeacon({ action: 'leave' });
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+
     return () => {
-      window.clearInterval(interval);
+      window.clearInterval(analyticsInterval);
+      window.clearInterval(presenceInterval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
     };
   }, [pathname]);
 

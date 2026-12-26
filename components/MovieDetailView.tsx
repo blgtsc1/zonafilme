@@ -17,6 +17,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { trackAnalyticsEvent } from '@/lib/analyticsClient';
+import { sendLiveStatsAction, sendLiveStatsBeacon } from '@/lib/liveStatsClient';
 import type { MovieEngagementStats, ReactionType } from '@/lib/communityTypes';
 import type { Movie } from '@/lib/movieTypes';
 import {
@@ -172,6 +173,60 @@ export function MovieDetailView({
   const activeExternalSubtitle =
     subtitleState.slug === movie.slug ? subtitleState.track : null;
 
+  const isWatchingLiveRef = useRef(false);
+  const watchPingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopLiveWatching = useCallback((useBeacon = false) => {
+    if (watchPingTimerRef.current) {
+      clearInterval(watchPingTimerRef.current);
+      watchPingTimerRef.current = null;
+    }
+    if (!isWatchingLiveRef.current) return;
+    isWatchingLiveRef.current = false;
+    if (useBeacon) {
+      sendLiveStatsBeacon({ action: 'watch_stop' });
+    } else {
+      void sendLiveStatsAction({ action: 'watch_stop' });
+    }
+  }, []);
+
+  const handlePlaybackStateChange = useCallback(
+    (playing: boolean) => {
+      if (playing) {
+        if (!isWatchingLiveRef.current) {
+          isWatchingLiveRef.current = true;
+          void sendLiveStatsAction({
+            action: 'watch_start',
+            slug: movie.slug,
+            title: movie.title,
+          });
+        }
+        if (!watchPingTimerRef.current) {
+          watchPingTimerRef.current = setInterval(() => {
+            if (!isWatchingLiveRef.current) return;
+            void sendLiveStatsAction({
+              action: 'watch_ping',
+              slug: movie.slug,
+              title: movie.title,
+            });
+          }, 20_000);
+        }
+      } else {
+        stopLiveWatching(false);
+      }
+    },
+    [movie.slug, movie.title, stopLiveWatching]
+  );
+
+  useEffect(() => {
+    const onPageHide = () => stopLiveWatching(true);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      stopLiveWatching(false);
+    };
+  }, [movie.slug, stopLiveWatching]);
+
   const handleMoviePlay = useCallback(() => {
     trackAnalyticsEvent({
       type: 'movie_play',
@@ -307,6 +362,7 @@ export function MovieDetailView({
               sourceType={watchSourceType}
               externalSubtitle={activeExternalSubtitle}
               onPlaybackStart={handleMoviePlay}
+              onPlaybackStateChange={handlePlaybackStateChange}
               onDurationDetected={handleDurationDetected}
             />
           </div>

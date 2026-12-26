@@ -18,6 +18,8 @@ import { MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
 
 import { getFavoriteSlugs, getWatchHistory } from '@/lib/userLibrary';
 import { ErrorBoundary } from './ErrorBoundary';
+import type { LiveStatsSnapshot } from '@/lib/liveStatsTypes';
+import { LiveStatsBar } from './LiveStatsBar';
 import { PosterThumbnail } from './PosterThumbnail';
 import { BottomNav, type BottomNavTab, SiteFooter, SiteHeader } from './SiteChrome';
 
@@ -57,9 +59,10 @@ function extractCanonicalGenres(
 
 interface PublicStorefrontProps {
   initialMovies?: Movie[];
+  initialLiveStats?: LiveStatsSnapshot;
 }
 
-function PublicStorefrontInner({ initialMovies }: PublicStorefrontProps) {
+function PublicStorefrontInner({ initialMovies, initialLiveStats }: PublicStorefrontProps) {
   const hasInitialMovies = Array.isArray(initialMovies) && initialMovies.length > 0;
   const [movies, setMovies] = useState<Movie[]>(initialMovies ?? []);
   const [customCategories, setCustomCategories] = useState<string[]>([]);
@@ -405,6 +408,9 @@ function PublicStorefrontInner({ initialMovies }: PublicStorefrontProps) {
         onResetHome={resetAllFilters}
         activeNav={activeNavTab}
       />
+
+      {/* Live Stats & Active Watching Bar (placed between Header and Genre Strip) */}
+      <LiveStatsBar initialStats={initialLiveStats} />
 
       {/* Top Horizontal Genre Pill Strip (SiteFilme style) */}
       {populatedGenres.length > 0 && (

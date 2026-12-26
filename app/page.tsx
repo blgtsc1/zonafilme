@@ -1,5 +1,6 @@
 import { PublicStorefront } from '@/components/PublicStorefront';
 import type { Movie } from '@/lib/movieTypes';
+import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
 import { fetchPublicCatalogServer, type PublicMovieRecord } from '@/lib/serverCatalog';
 
 export const dynamic = 'force-dynamic';
@@ -28,5 +29,11 @@ function toClientMovie(record: PublicMovieRecord): Movie {
 
 export default async function HomePage() {
   const { movies } = await fetchPublicCatalogServer();
-  return <PublicStorefront initialMovies={movies.map(toClientMovie)} />;
+  const initialLiveStats = getLiveStatsSnapshot();
+  return (
+    <PublicStorefront
+      initialMovies={movies.map(toClientMovie)}
+      initialLiveStats={initialLiveStats}
+    />
+  );
 }

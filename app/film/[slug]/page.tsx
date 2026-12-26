@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { preconnect, prefetchDNS } from 'react-dom';
 import { MovieSlugTracker } from '@/components/AnalyticsTracker';
 import { FilmPageClient } from '@/components/FilmPageClient';
+import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
 import { detectWatchSourceType, extractSafeOrigin } from '@/lib/mediaUrl';
 import type { Movie } from '@/lib/movieTypes';
 import {
@@ -168,6 +169,7 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
       <FilmPageClient
         initialMovie={toClientMovie(movie)}
         initialCatalog={similarMovies.map(toClientMovie)}
+        initialLiveStats={getLiveStatsSnapshot()}
       />
     </>
   );

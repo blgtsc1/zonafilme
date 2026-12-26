@@ -31,6 +31,7 @@ interface HlsVideoPlayerProps {
   sourceType: 'hls' | 'video';
   externalSubtitle?: ExternalSubtitleTrack | null;
   onPlaybackStart?: () => void;
+  onPlaybackStateChange?: (playing: boolean) => void;
   onDurationDetected?: (durationSeconds: number) => void;
 }
 
@@ -137,6 +138,7 @@ export function HlsVideoPlayer({
   sourceType,
   externalSubtitle,
   onPlaybackStart,
+  onPlaybackStateChange,
   onDurationDetected,
 }: HlsVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -144,6 +146,7 @@ export function HlsVideoPlayer({
   const hlsRef = useRef<Hls | null>(null);
   const hideControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onPlaybackStartRef = useRef(onPlaybackStart);
+  const onPlaybackStateChangeRef = useRef(onPlaybackStateChange);
   const onDurationDetectedRef = useRef(onDurationDetected);
   const hasReportedPlayRef = useRef(false);
   const wantPlayRef = useRef(false);
@@ -157,6 +160,10 @@ export function HlsVideoPlayer({
   useEffect(() => {
     onPlaybackStartRef.current = onPlaybackStart;
   }, [onPlaybackStart]);
+
+  useEffect(() => {
+    onPlaybackStateChangeRef.current = onPlaybackStateChange;
+  }, [onPlaybackStateChange]);
 
   useEffect(() => {
     onDurationDetectedRef.current = onDurationDetected;
@@ -256,6 +263,12 @@ export function HlsVideoPlayer({
   }, [externalSubUrl]);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (errorMessage) {
+      onPlaybackStateChangeRef.current?.(false);
+    }
+  }, [errorMessage]);
   const [errorHint, setErrorHint] = useState<string | null>(null);
   // External .m3u8 hosts (filmm.link and similar) send a locked CORS origin, so the
   // browser cannot load them directly. Start those through the same-origin proxy.
@@ -495,10 +508,12 @@ export function HlsVideoPlayer({
     const onPlay = () => {
       setIsPlaying(true);
       setHasStarted(true);
+      onPlaybackStateChangeRef.current?.(true);
     };
     const onPause = () => {
       if (!isResettingRef.current) {
         wantPlayRef.current = false;
+        onPlaybackStateChangeRef.current?.(false);
       }
       setIsPlaying(false);
       syncTimelineFromVideo();
@@ -507,12 +522,14 @@ export function HlsVideoPlayer({
       wantPlayRef.current = false;
       setIsPlaying(false);
       setIsBuffering(false);
+      onPlaybackStateChangeRef.current?.(false);
       syncTimelineFromVideo();
     };
     const onWaiting = () => setIsBuffering(true);
     const onPlaying = () => {
       setIsBuffering(false);
       setErrorMessage(null);
+      onPlaybackStateChangeRef.current?.(true);
       if (!hasReportedPlayRef.current) {
         hasReportedPlayRef.current = true;
         onPlaybackStartRef.current?.();
@@ -574,6 +591,7 @@ export function HlsVideoPlayer({
     video.addEventListener('volumechange', onVolumeChange);
 
     return () => {
+      onPlaybackStateChangeRef.current?.(false);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('ended', onEnded);
