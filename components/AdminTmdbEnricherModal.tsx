@@ -34,6 +34,19 @@ interface LogEntry {
   detail: string;
 }
 
+const EN_WORDS_RE =
+  /\b(the|and|with|his|her|their|from|into|when|who|that|where|story|after|must|life|world|young|while|against|finds|becomes)\b/gi;
+const RO_MARKERS_RE =
+  /[ăâîșțĂÂÎȘȚ]|\b(este|sunt|care|pentru|după|într-o|într-un|când|încearcă|lumea|viața|povestea|unei|unui)\b/gi;
+
+function isLikelyEnglishText(text?: string): boolean {
+  const clean = (text || '').trim();
+  if (!clean) return false;
+  const enHits = (clean.match(EN_WORDS_RE) || []).length;
+  const roHits = (clean.match(RO_MARKERS_RE) || []).length;
+  return enHits >= 3 && roHits === 0;
+}
+
 function needsEnrichment(m: Movie): boolean {
   if (!m.rating || m.rating <= 0) return true;
   if (!m.year || m.year >= 2026 || m.year < 1900) return true;
@@ -41,6 +54,7 @@ function needsEnrichment(m: Movie): boolean {
   if (!m.genres || m.genres.length === 0) return true;
   if (!m.posterUrl || m.posterUrl.includes('sitefilme.com')) return true;
   if (!m.tmdbId) return true;
+  if (!m.description || isLikelyEnglishText(m.description)) return true;
   return false;
 }
 
@@ -139,9 +153,11 @@ export function AdminTmdbEnricherModal({
               duration: String(
                 tmdb.duration > 0 ? Math.min(tmdb.duration, 1000) : Math.max(0, movie.duration || 0)
               ),
-              description: (movie.description && movie.description.length > 30
-                ? movie.description
-                : tmdb.description || ''
+              description: (!movie.description ||
+                movie.description.length <= 30 ||
+                isLikelyEnglishText(movie.description)
+                ? tmdb.description || movie.description || ''
+                : movie.description
               ).slice(0, 5000),
               cast: (tmdb.cast || movie.cast || '').slice(0, 1000),
               posterUrl: nextPoster.slice(0, 1000),
@@ -260,7 +276,7 @@ export function AdminTmdbEnricherModal({
               className="accent-amber-500 w-4 h-4"
             />
             <span>
-              Doar filmele incomplete / cu postere externe ({movies.filter(needsEnrichment).length} din {movies.length})
+              Doar filmele incomplete / cu descriere în engleză / postere externe ({movies.filter(needsEnrichment).length} din {movies.length})
             </span>
           </label>
 

@@ -104,6 +104,74 @@ async function fetchTmdb(path: string, apiKey: string): Promise<Response> {
   return fetch(url, { headers, cache: 'no-store' });
 }
 
+function splitIntoTranslationChunks(text: string, maxLen = 450): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+
+  const sentences = clean.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [clean];
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const rawSentence of sentences) {
+    const sentence = rawSentence.trim();
+    if (!sentence) continue;
+    if ((current ? `${current} ${sentence}` : sentence).length <= maxLen) {
+      current = current ? `${current} ${sentence}` : sentence;
+      continue;
+    }
+    if (current) {
+      chunks.push(current);
+      current = '';
+    }
+    if (sentence.length <= maxLen) {
+      current = sentence;
+    } else {
+      for (let i = 0; i < sentence.length; i += maxLen) {
+        chunks.push(sentence.slice(i, i + maxLen).trim());
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+async function translateEnToRo(text: string): Promise<string> {
+  const chunks = splitIntoTranslationChunks(text, 450);
+  if (chunks.length === 0) return text;
+
+  const translated: string[] = [];
+  for (const chunk of chunks) {
+    try {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=en|ro`;
+      const res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(6_000),
+      });
+      if (!res.ok) {
+        translated.push(chunk);
+        continue;
+      }
+      const data = (await res.json()) as {
+        responseStatus?: number;
+        quotaFinished?: boolean;
+        responseData?: { translatedText?: string };
+      };
+      const out = data?.responseData?.translatedText?.trim();
+      if (data?.responseStatus === 200 && !data?.quotaFinished && out) {
+        translated.push(out);
+      } else {
+        translated.push(chunk);
+      }
+    } catch {
+      translated.push(chunk);
+    }
+  }
+
+  return translated.join(' ').trim() || text;
+}
+
 function pickYouTubeTrailer(videos?: TmdbVideo[]): string {
   if (!videos || videos.length === 0) return '';
   const youtubeVideos = videos.filter(
@@ -260,7 +328,7 @@ export async function GET(req: NextRequest) {
       if (enRes.ok) {
         const enData = (await enRes.json()) as TmdbMovieResponse;
         if (!overview && enData.overview?.trim()) {
-          overview = enData.overview.trim();
+          overview = await translateEnToRo(enData.overview.trim());
         }
         if (!trailerUrl) {
           trailerUrl = pickYouTubeTrailer(enData.videos?.results);
