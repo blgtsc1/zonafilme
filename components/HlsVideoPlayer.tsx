@@ -1112,7 +1112,11 @@ export function HlsVideoPlayer({
 
       {/* Buffering spinner */}
       {hasStarted && isBuffering && !errorMessage && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center pointer-events-none px-4">
+        <div
+          className={`absolute inset-0 z-10 flex flex-col items-center justify-center pointer-events-none px-4 transition-all duration-150 ${
+            showControls ? 'pb-16 sm:pb-14' : ''
+          }`}
+        >
           <div className="w-12 h-12 rounded-full bg-black/65 flex items-center justify-center">
             <Loader2 className="w-6 h-6 text-rose-500 animate-spin" />
           </div>
