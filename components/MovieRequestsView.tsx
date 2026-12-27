@@ -191,7 +191,7 @@ function MovieRequestsInner() {
       <main className="flex-1 w-full max-w-[960px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
         {/* Header */}
         <div className="space-y-1.5">
-          <p className="text-xs font-extrabold uppercase tracking-widest text-[#f5b800]">
+          <p className="text-xs font-extrabold uppercase tracking-widest text-[var(--zf-accent-text)]">
             CERERI COMUNITATE
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--zf-text)]">
@@ -308,7 +308,7 @@ function MovieRequestsInner() {
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-display text-lg font-bold text-[var(--zf-text)]">
-              Cereri recente ({counts.all})
+              Cereri recente{loading ? '' : ` (${counts.all})`}
             </h2>
 
             <div className="inline-flex items-center p-1 rounded-xl bg-[var(--zf-surface)] border border-[var(--zf-border)]">

@@ -1,0 +1,43 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getMovieExtrasMap, upsertMovieExtra } from '@/lib/movieExtrasStore';
+import { requireAdminOrSecret } from '@/lib/serverAuth';
+import { invalidatePublicCatalogCache } from '@/lib/serverCatalog';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
+  const auth = await requireAdminOrSecret(req);
+  if (!auth.authorized) {
+    return NextResponse.json({ error: auth.error || 'Neautorizat.' }, { status: auth.status });
+  }
+  return NextResponse.json({ extras: getMovieExtrasMap() }, { headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireAdminOrSecret(req);
+  if (!auth.authorized) {
+    return NextResponse.json({ error: auth.error || 'Neautorizat.' }, { status: auth.status });
+  }
+
+  let body: { slug?: string; backdropUrl?: string; invalidateOnly?: boolean };
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: 'Format JSON invalid.' }, { status: 400 });
+  }
+
+  if (body.invalidateOnly) {
+    invalidatePublicCatalogCache();
+    return NextResponse.json({ ok: true });
+  }
+
+  const slug = String(body.slug || '').trim();
+  if (!slug) {
+    return NextResponse.json({ error: 'Slug lipsă.' }, { status: 400 });
+  }
+
+  const record = upsertMovieExtra(slug, { backdropUrl: body.backdropUrl });
+  invalidatePublicCatalogCache();
+  return NextResponse.json({ ok: true, record });
+}

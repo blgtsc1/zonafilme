@@ -1,9 +1,17 @@
 import { PublicStorefront } from '@/components/PublicStorefront';
-import type { Movie } from '@/lib/movieTypes';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
+import type { Movie } from '@/lib/movieTypes';
 import { fetchPublicCatalogServer, type PublicMovieRecord } from '@/lib/serverCatalog';
 
 export const dynamic = 'force-dynamic';
+
+interface HomePageProps {
+  searchParams: Promise<{
+    view?: string | string[];
+    gen?: string | string[];
+    q?: string | string[];
+  }>;
+}
 
 function toClientMovie(record: PublicMovieRecord): Movie {
   return {
@@ -24,16 +32,36 @@ function toClientMovie(record: PublicMovieRecord): Movie {
     createdBy: '',
     createdAt: null,
     updatedAt: null,
+    backdropUrl: record.backdropUrl || '',
+    hasSubtitle: Boolean(record.hasSubtitle),
   };
 }
 
-export default async function HomePage() {
-  const { movies } = await fetchPublicCatalogServer();
+function firstParam(val?: string | string[]): string {
+  if (Array.isArray(val)) return (val[0] || '').trim();
+  return (val || '').trim();
+}
+
+export default async function HomePage({ searchParams }: HomePageProps) {
+  const [params, { movies }] = await Promise.all([
+    searchParams,
+    fetchPublicCatalogServer(),
+  ]);
+
+  const rawView = firstParam(params?.view);
+  const initialView: 'all' | 'favorites' | 'history' =
+    rawView === 'favorites' ? 'favorites' : rawView === 'history' ? 'history' : 'all';
+  const initialGenre = firstParam(params?.gen) || 'Toate';
+  const initialQuery = firstParam(params?.q);
   const initialLiveStats = getLiveStatsSnapshot();
+
   return (
     <PublicStorefront
       initialMovies={movies.map(toClientMovie)}
       initialLiveStats={initialLiveStats}
+      initialView={initialView}
+      initialGenre={initialGenre}
+      initialQuery={initialQuery}
     />
   );
 }

@@ -26,7 +26,7 @@ interface CommentsSectionProps {
 export function CommentsSection({ movieSlug, movieTitle }: CommentsSectionProps) {
   const [comments, setComments] = useState<PublicComment[]>([]);
   const [loading, setLoading] = useState(true);
-  const [sort, setSort] = useState<'top' | 'newest'>('top');
+  const [sort, setSort] = useState<'top' | 'newest'>('newest');
 
   // Main form state
   const [author, setAuthor] = useState('');

@@ -8,6 +8,7 @@ import {
   BarChart3,
   ExternalLink,
   Film,
+  Flag,
   LayoutList,
   Loader2,
   LogOut,
@@ -33,7 +34,9 @@ import { AccessDeniedScreen } from './AccessDeniedScreen';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 import { AdminCategoriesPanel } from './AdminCategoriesPanel';
 import { AdminCommentsPanel } from './AdminCommentsPanel';
+import { AdminReportsPanel } from './AdminReportsPanel';
 import { AdminRequestsPanel } from './AdminRequestsPanel';
+import { AdminTmdbEnricherModal } from './AdminTmdbEnricherModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LoginScreen } from './LoginScreen';
@@ -42,7 +45,7 @@ import { MovieForm, type MovieSubmitSubtitleOptions } from './MovieForm';
 import { readFileAsBase64, SubtitleManagerModal } from './SubtitleManagerModal';
 import { ToastNotification, type ToastMessage } from './ToastNotification';
 
-type ActiveView = 'dashboard' | 'categories' | 'comments' | 'requests' | 'analytics' | 'create' | 'edit';
+type ActiveView = 'dashboard' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
 type AdminStatus = 'idle' | 'checking' | 'authorized' | 'denied';
 
 function extractFriendlyError(err: unknown, fallback: string): string {
@@ -79,6 +82,8 @@ function AdminAppInner() {
   const [subtitlesMap, setSubtitlesMap] = useState<Record<string, SubtitlePublicInfo>>({});
   const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [openReportsCount, setOpenReportsCount] = useState(0);
+  const [showTmdbEnricher, setShowTmdbEnricher] = useState(false);
   const [subtitleMovie, setSubtitleMovie] = useState<Movie | null>(null);
   const [moviesLoading, setMoviesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -274,6 +279,21 @@ function AdminAppInner() {
                 }
               })
               .catch(() => undefined);
+            firebaseUser
+              .getIdToken()
+              .then((token) =>
+                fetch('/api/admin/reports', {
+                  headers: { Authorization: `Bearer ${token}` },
+                  cache: 'no-store',
+                })
+              )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d: { openCount?: number } | null) => {
+                if (active && typeof d?.openCount === 'number') {
+                  setOpenReportsCount(d.openCount);
+                }
+              })
+              .catch(() => undefined);
             setMoviesLoading(true);
             fetchAllMovies()
               .then((list) => {
@@ -349,6 +369,31 @@ function AdminAppInner() {
     setMobileMenuOpen(false);
   };
 
+  const openReports = () => {
+    setView('reports');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const invalidateCatalogCache = useCallback(async () => {
+    const activeUser = auth.currentUser;
+    if (!activeUser) return;
+    try {
+      const token = await activeUser.getIdToken();
+      await fetch('/api/admin/movie-extras', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ invalidateOnly: true }),
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const openCreateForm = () => {
     setEditingMovie(null);
     setFormServerError(null);
@@ -419,6 +464,7 @@ function AdminAppInner() {
         }
       }
 
+      void invalidateCatalogCache();
       showToast('success', successMsg);
       await loadMovies();
       openDashboard();
@@ -439,6 +485,7 @@ function AdminAppInner() {
       setMovies((prev) =>
         prev.map((m) => (m.id === movie.id ? { ...m, status: nextStatus } : m))
       );
+      void invalidateCatalogCache();
       showToast(
         'success',
         nextStatus === 'publicat'
@@ -458,6 +505,7 @@ function AdminAppInner() {
       await deleteMovie(movie.id);
       setMovies((prev) => prev.filter((m) => m.id !== movie.id));
       setMovieToDelete(null);
+      void invalidateCatalogCache();
       showToast('success', `Filmul „${movie.title}” a fost șters definitiv.`);
     } catch (err) {
       showToast('error', extractFriendlyError(err, 'Nu s-a putut șterge filmul.'));
@@ -498,6 +546,8 @@ function AdminAppInner() {
           ? 'Comentarii'
           : view === 'requests'
             ? 'Cereri filme'
+            : view === 'reports'
+              ? 'Raportări filme'
             : view === 'analytics'
               ? 'Statistici utilizatori'
               : view === 'create'
@@ -602,6 +652,26 @@ function AdminAppInner() {
 
             <button
               type="button"
+              onClick={openReports}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'reports'
+                  ? 'bg-white/[0.06] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Flag className="w-4 h-4 shrink-0" />
+                Raportări filme
+              </span>
+              {openReportsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold font-mono tabular-nums">
+                  {openReportsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={openAnalytics}
               className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                 view === 'analytics'
@@ -688,7 +758,8 @@ function AdminAppInner() {
             view === 'analytics' ||
             view === 'categories' ||
             view === 'comments' ||
-            view === 'requests' ? (
+            view === 'requests' ||
+            view === 'reports' ? (
               <button
                 type="button"
                 onClick={openCreateForm}
@@ -719,6 +790,7 @@ function AdminAppInner() {
               loading={moviesLoading}
               togglingId={togglingId}
               onRefresh={loadMovies}
+              onOpenTmdbEnricher={() => setShowTmdbEnricher(true)}
               onManageSubtitle={setSubtitleMovie}
               onAddNew={openCreateForm}
               onEdit={openEditForm}
@@ -739,6 +811,11 @@ function AdminAppInner() {
               movies={movies}
               onNotify={showToast}
               onPendingCountChange={setPendingRequestsCount}
+            />
+          ) : view === 'reports' ? (
+            <AdminReportsPanel
+              onNotify={showToast}
+              onOpenCountChange={setOpenReportsCount}
             />
           ) : view === 'analytics' ? (
             <AdminAnalyticsPanel onNotify={showToast} />
@@ -762,6 +839,16 @@ function AdminAppInner() {
           )}
         </main>
       </div>
+
+      {/* TMDB Bulk Enricher Modal */}
+      {showTmdbEnricher && (
+        <AdminTmdbEnricherModal
+          movies={movies}
+          onClose={() => setShowTmdbEnricher(false)}
+          onFinished={loadMovies}
+          onNotify={showToast}
+        />
+      )}
 
       {/* Subtitle Manager Modal */}
       {subtitleMovie && (

@@ -120,7 +120,7 @@ const ENTITY_GRAPH_JSON_LD = {
   ],
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('zf_theme');var r=document.documentElement;if(t==='light'){r.classList.remove('dark');r.classList.add('light');}else{r.classList.remove('light');r.classList.add('dark');}}catch(e){}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('zf_theme');var r=document.documentElement;if(t==='light'){r.classList.remove('dark');r.classList.add('light');r.dataset.theme='light';}else{r.classList.remove('light');r.classList.add('dark');r.dataset.theme='dark';}}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

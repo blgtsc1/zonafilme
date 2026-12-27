@@ -4,11 +4,21 @@ const VISITOR_KEY = 'zf_visitor_id';
 const THEME_KEY = 'zf_theme';
 const FAVORITES_KEY = 'zf_favorites';
 const HISTORY_KEY = 'zf_history';
+const PROGRESS_KEY = 'zf_watch_progress_v1';
 const COMMENTER_KEY = 'zf_commenter';
+
+export const THEME_CHANGE_EVENT = 'zf:theme-change';
 
 export interface HistoryItem {
   slug: string;
   viewedAt: number;
+}
+
+export interface WatchProgressItem {
+  slug: string;
+  currentTime: number;
+  duration: number;
+  updatedAt: number;
 }
 
 export function getVisitorId(): string {
@@ -42,6 +52,7 @@ export function getStoredTheme(): 'dark' | 'light' {
 export function applyTheme(theme: 'dark' | 'light'): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
+  root.dataset.theme = theme;
   if (theme === 'light') {
     root.classList.remove('dark');
     root.classList.add('light');
@@ -53,6 +64,11 @@ export function applyTheme(theme: 'dark' | 'light'): void {
     localStorage.setItem(THEME_KEY, theme);
   } catch {
     // ignore storage errors
+  }
+  try {
+    window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: theme }));
+  } catch {
+    // ignore
   }
 }
 
@@ -109,6 +125,93 @@ export function recordWatchHistory(slug: string): void {
   } catch {
     // ignore
   }
+}
+
+export function getContinueWatchingList(): WatchProgressItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PROGRESS_KEY) || '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is WatchProgressItem =>
+          Boolean(item) &&
+          typeof item.slug === 'string' &&
+          typeof item.currentTime === 'number' &&
+          typeof item.duration === 'number' &&
+          item.duration > 60 &&
+          item.currentTime >= 15 &&
+          item.currentTime / item.duration < 0.95
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 24);
+  } catch {
+    return [];
+  }
+}
+
+export function getWatchProgress(slug: string): WatchProgressItem | null {
+  const key = slug.trim().toLowerCase();
+  if (!key) return null;
+  return getContinueWatchingList().find((item) => item.slug === key) ?? null;
+}
+
+export function saveWatchProgress(slug: string, currentTime: number, duration: number): void {
+  const key = slug.trim().toLowerCase();
+  if (!key || typeof window === 'undefined') return;
+  if (!Number.isFinite(currentTime) || !Number.isFinite(duration) || duration < 60) return;
+
+  const existing = getContinueWatchingList().filter((item) => item.slug !== key);
+  if (currentTime / duration >= 0.95) {
+    try {
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify(existing));
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  if (currentTime < 15) return;
+
+  const next: WatchProgressItem[] = [
+    {
+      slug: key,
+      currentTime: Math.floor(currentTime),
+      duration: Math.floor(duration),
+      updatedAt: Date.now(),
+    },
+    ...existing,
+  ].slice(0, 24);
+
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
+export function removeWatchProgress(slug: string): WatchProgressItem[] {
+  const key = slug.trim().toLowerCase();
+  if (!key || typeof window === 'undefined') return [];
+  const next = getContinueWatchingList().filter((item) => item.slug !== key);
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+export function formatPlaybackTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00';
+  const total = Math.floor(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export function getSavedCommenter(): { author: string; email: string } {

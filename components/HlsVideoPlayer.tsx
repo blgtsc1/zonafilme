@@ -27,9 +27,12 @@ export interface ExternalSubtitleTrack {
 interface HlsVideoPlayerProps {
   src: string;
   poster?: string;
+  backdrop?: string;
   title: string;
   sourceType: 'hls' | 'video';
   externalSubtitle?: ExternalSubtitleTrack | null;
+  initialTimeSec?: number;
+  onProgressUpdate?: (currentTime: number, duration: number) => void;
   onPlaybackStart?: () => void;
   onPlaybackStateChange?: (playing: boolean) => void;
   onDurationDetected?: (durationSeconds: number) => void;
@@ -134,9 +137,12 @@ function formatTime(seconds: number): string {
 export function HlsVideoPlayer({
   src,
   poster,
+  backdrop,
   title,
   sourceType,
   externalSubtitle,
+  initialTimeSec = 0,
+  onProgressUpdate,
   onPlaybackStart,
   onPlaybackStateChange,
   onDurationDetected,
@@ -148,7 +154,11 @@ export function HlsVideoPlayer({
   const onPlaybackStartRef = useRef(onPlaybackStart);
   const onPlaybackStateChangeRef = useRef(onPlaybackStateChange);
   const onDurationDetectedRef = useRef(onDurationDetected);
+  const onProgressUpdateRef = useRef(onProgressUpdate);
   const hasReportedPlayRef = useRef(false);
+  const hasAppliedInitialSeekRef = useRef(false);
+  const lastProgressSavedAtRef = useRef(0);
+  const [resumeBannerSec, setResumeBannerSec] = useState<number>(0);
   const wantPlayRef = useRef(false);
   const isResettingRef = useRef(false);
   const controlsVisibleRef = useRef(true);
@@ -170,7 +180,13 @@ export function HlsVideoPlayer({
   }, [onDurationDetected]);
 
   useEffect(() => {
+    onProgressUpdateRef.current = onProgressUpdate;
+  }, [onProgressUpdate]);
+
+  useEffect(() => {
     hasReportedPlayRef.current = false;
+    hasAppliedInitialSeekRef.current = false;
+    lastProgressSavedAtRef.current = 0;
   }, [src]);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -510,10 +526,18 @@ export function HlsVideoPlayer({
       setHasStarted(true);
       onPlaybackStateChangeRef.current?.(true);
     };
+    const flushProgressNow = () => {
+      const dur = Number.isFinite(video.duration) ? video.duration : 0;
+      const cur = video.currentTime || 0;
+      if (dur >= 60 && cur >= 15) {
+        onProgressUpdateRef.current?.(cur, dur);
+      }
+    };
     const onPause = () => {
       if (!isResettingRef.current) {
         wantPlayRef.current = false;
         onPlaybackStateChangeRef.current?.(false);
+        flushProgressNow();
       }
       setIsPlaying(false);
       syncTimelineFromVideo();
@@ -523,6 +547,8 @@ export function HlsVideoPlayer({
       setIsPlaying(false);
       setIsBuffering(false);
       onPlaybackStateChangeRef.current?.(false);
+      const dur = Number.isFinite(video.duration) ? video.duration : 0;
+      if (dur >= 60) onProgressUpdateRef.current?.(dur, dur);
       syncTimelineFromVideo();
     };
     const onWaiting = () => setIsBuffering(true);
@@ -542,8 +568,14 @@ export function HlsVideoPlayer({
       }
     };
     const onTimeUpdate = () => {
-      if (!controlsVisibleRef.current) return;
       const next = video.currentTime || 0;
+      const dur = Number.isFinite(video.duration) ? video.duration : 0;
+      const nowMs = Date.now();
+      if (dur >= 60 && next >= 15 && nowMs - lastProgressSavedAtRef.current >= 5000) {
+        lastProgressSavedAtRef.current = nowMs;
+        onProgressUpdateRef.current?.(next, dur);
+      }
+      if (!controlsVisibleRef.current) return;
       if (Math.abs(next - lastTimeUpdateRef.current) >= 0.5) {
         lastTimeUpdateRef.current = next;
         setCurrentTime(next);
@@ -553,6 +585,22 @@ export function HlsVideoPlayer({
       const dur = Number.isFinite(video.duration) ? video.duration : 0;
       setDuration(dur);
       if (dur > 0) onDurationDetectedRef.current?.(dur);
+      if (
+        !hasAppliedInitialSeekRef.current &&
+        initialTimeSec >= 15 &&
+        dur > 60 &&
+        initialTimeSec < dur * 0.95
+      ) {
+        hasAppliedInitialSeekRef.current = true;
+        try {
+          video.currentTime = initialTimeSec;
+          lastTimeUpdateRef.current = initialTimeSec;
+          setCurrentTime(initialTimeSec);
+          setResumeBannerSec(initialTimeSec);
+        } catch {
+          // ignore seek error before buffer ready
+        }
+      }
       if (!wantPlayRef.current || video.readyState >= 3) {
         setIsBuffering(false);
       }
@@ -590,7 +638,11 @@ export function HlsVideoPlayer({
     video.addEventListener('progress', onProgress);
     video.addEventListener('volumechange', onVolumeChange);
 
+    window.addEventListener('pagehide', flushProgressNow);
+
     return () => {
+      window.removeEventListener('pagehide', flushProgressNow);
+      flushProgressNow();
       onPlaybackStateChangeRef.current?.(false);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
@@ -930,18 +982,78 @@ export function HlsVideoPlayer({
         </div>
       )}
 
-      {/* Center Play Overlay before first play */}
+      {/* Center Play Overlay before first play — crisp landscape backdrop or ambient blurred poster (no raw pillarboxes!) */}
       {!hasStarted && !errorMessage && (
         <button
           type="button"
           onClick={togglePlay}
           aria-label={`Redă ${title}`}
-          className="absolute inset-0 z-10 flex items-center justify-center bg-black/45 hover:bg-black/35 transition-colors cursor-pointer"
+          className="absolute inset-0 z-10 flex items-center justify-center bg-black overflow-hidden cursor-pointer group/cover"
         >
-          <span className="w-16 h-16 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-2xl transition-transform hover:scale-105">
+          {backdrop ? (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={backdrop}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover/cover:opacity-95 transition-opacity"
+            />
+          ) : poster ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={poster}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover opacity-40 blur-2xl scale-125 pointer-events-none"
+              />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={poster}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="relative h-[88%] max-w-[46%] object-contain rounded-lg shadow-2xl border border-white/15"
+              />
+            </>
+          ) : null}
+          <span className="absolute inset-0 bg-black/30 group-hover/cover:bg-black/20 transition-colors" />
+          <span className="relative z-10 w-16 h-16 rounded-full bg-[#f5b800] hover:bg-[#ffca28] text-[#111318] flex items-center justify-center shadow-2xl transition-transform group-hover/cover:scale-105">
             <Play className="w-7 h-7 fill-current ml-1" />
           </span>
         </button>
+      )}
+
+      {/* Resume playback notification pill */}
+      {resumeBannerSec >= 15 && !errorMessage && (
+        <div className="absolute top-3 left-3 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/80 border border-white/15 text-xs text-white shadow-xl">
+          <span>Reluat de la {formatTime(resumeBannerSec)}</span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (videoRef.current) {
+                videoRef.current.currentTime = 0;
+                lastTimeUpdateRef.current = 0;
+                setCurrentTime(0);
+              }
+              setResumeBannerSec(0);
+            }}
+            className="text-[#f5b800] font-bold hover:underline cursor-pointer"
+          >
+            De la început
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setResumeBannerSec(0);
+            }}
+            aria-label="Închide notificarea"
+            className="text-zinc-400 hover:text-white cursor-pointer"
+          >
+            ×
+          </button>
+        </div>
       )}
 
       {/* Buffering spinner */}
@@ -1081,23 +1193,33 @@ export function HlsVideoPlayer({
 
             {/* Right controls: Subtitles, Settings (Quality + Speed), Fullscreen */}
             <div className="flex items-center gap-1 relative">
-              {(hasExternalSubtitle || subtitles.length > 0) && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setOpenMenu((prev) => (prev === 'subtitles' ? 'none' : 'subtitles'))
-                    }
-                    aria-label="Subtitrări"
-                    title="Subtitrări"
-                    className={`p-2 transition-colors cursor-pointer ${
-                      isExternalSubActive || activeSubtitle >= 0
-                        ? 'text-rose-400'
-                        : 'text-zinc-300 hover:text-white'
-                    }`}
-                  >
-                    <Subtitles className="w-4 h-4" />
-                  </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenMenu((prev) => (prev === 'subtitles' ? 'none' : 'subtitles'))
+                  }
+                  aria-label="Subtitrări"
+                  title={
+                    hasExternalSubtitle
+                      ? 'Subtitrare RO disponibilă'
+                      : subtitles.length > 0
+                        ? 'Subtitrări disponibile'
+                        : 'Fără subtitrare atașată'
+                  }
+                  className={`p-2 transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                    isExternalSubActive || activeSubtitle >= 0
+                      ? 'text-[#f5b800]'
+                      : hasExternalSubtitle || subtitles.length > 0
+                        ? 'text-zinc-200 hover:text-white'
+                        : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  <Subtitles className="w-4 h-4" />
+                  {hasExternalSubtitle && (
+                    <span className="text-[10px] font-extrabold leading-none">RO</span>
+                  )}
+                </button>
 
                   {openMenu === 'subtitles' && (
                     <div className="absolute bottom-11 right-0 w-64 bg-[#111318]/95 border border-white/[0.1] rounded-lg p-2.5 shadow-2xl space-y-2.5">
@@ -1105,6 +1227,11 @@ export function HlsVideoPlayer({
                         <p className="px-2 py-0.5 text-[11px] font-medium text-zinc-500">
                           Subtitrări
                         </p>
+                        {!hasExternalSubtitle && subtitles.length === 0 && (
+                          <p className="px-2.5 py-1.5 text-[11px] text-zinc-400">
+                            Nu există subtitrare separată pentru acest film.
+                          </p>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleSubtitleChange(-1)}
@@ -1258,9 +1385,8 @@ export function HlsVideoPlayer({
                       )}
                     </div>
                   )}
+                  {!hasExternalSubtitle && subtitles.length === 0 && openMenu === 'subtitles' && null}
                 </div>
-              )}
-
               {/* Quality & Speed menu */}
               <div className="relative">
                 <button

@@ -6,6 +6,7 @@ export const dynamic = 'force-dynamic';
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
+const TMDB_BACKDROP_BASE = 'https://image.tmdb.org/t/p/w1280';
 
 // Map TMDB genre IDs to clean Romanian genre labels used in ZonaFilme
 const TMDB_GENRE_MAP: Record<number, string> = {
@@ -75,6 +76,7 @@ interface TmdbMovieResponse {
   runtime?: number | null;
   overview?: string;
   poster_path?: string | null;
+  backdrop_path?: string | null;
   vote_average?: number;
   genres?: TmdbGenre[];
   credits?: {
@@ -148,15 +150,64 @@ export async function GET(req: NextRequest) {
   }
 
   const input = req.nextUrl.searchParams.get('input') || '';
-  const tmdbId = extractTmdbId(input);
+  const queryTitle = (req.nextUrl.searchParams.get('query') || '').trim();
+  const queryYear = (req.nextUrl.searchParams.get('year') || '').trim();
+  let tmdbId = extractTmdbId(input);
+
+  // Support searching TMDB by movie title (used by bulk TMDB enricher)
+  if (!tmdbId && queryTitle) {
+    const candidates = Array.from(
+      new Set(
+        [
+          queryTitle.replace(/\(\d{4}\)/g, '').trim(),
+          queryTitle.split(/\s+[-–—:]\s+/)[0]?.replace(/\(\d{4}\)/g, '').trim() || '',
+        ].filter((c) => c.length >= 2)
+      )
+    );
+
+    const parsedYear = /^\d{4}$/.test(queryYear) && Number(queryYear) < 2026 ? queryYear : '';
+
+    for (const candidate of candidates) {
+      const yearParam = parsedYear ? `&year=${encodeURIComponent(parsedYear)}` : '';
+      const searchRes = await fetchTmdb(
+        `/search/movie?query=${encodeURIComponent(candidate)}&language=ro-RO&include_adult=false${yearParam}`,
+        apiKey
+      );
+      if (searchRes.ok) {
+        const searchData = (await searchRes.json()) as {
+          results?: Array<{ id?: number }>;
+        };
+        if (searchData.results?.[0]?.id) {
+          tmdbId = String(searchData.results[0].id);
+          break;
+        }
+      }
+      if (parsedYear) {
+        const fallbackRes = await fetchTmdb(
+          `/search/movie?query=${encodeURIComponent(candidate)}&language=ro-RO&include_adult=false`,
+          apiKey
+        );
+        if (fallbackRes.ok) {
+          const fallbackData = (await fallbackRes.json()) as {
+            results?: Array<{ id?: number }>;
+          };
+          if (fallbackData.results?.[0]?.id) {
+            tmdbId = String(fallbackData.results[0].id);
+            break;
+          }
+        }
+      }
+    }
+  }
 
   if (!tmdbId) {
     return NextResponse.json(
       {
-        error:
-          'Link sau ID TMDB invalid. Introdu un ID numeric (ex: 27205) sau un link valid (ex: https://www.themoviedb.org/movie/27205-inception).',
+        error: queryTitle
+          ? `Nu a fost găsit niciun film pe TMDB pentru „${queryTitle}”.`
+          : 'Link sau ID TMDB invalid. Introdu un ID numeric (ex: 27205) sau un link valid (ex: https://www.themoviedb.org/movie/27205-inception).',
       },
-      { status: 400 }
+      { status: queryTitle ? 404 : 400 }
     );
   }
 
@@ -240,6 +291,7 @@ export async function GET(req: NextRequest) {
       description: overview.slice(0, 5000),
       cast: cast.slice(0, 1000),
       posterUrl: roData.poster_path ? `${TMDB_IMAGE_BASE}${roData.poster_path}` : '',
+      backdropUrl: roData.backdrop_path ? `${TMDB_BACKDROP_BASE}${roData.backdrop_path}` : '',
       trailerUrl,
       rating: Math.max(0, Math.min(10, rating)),
     });

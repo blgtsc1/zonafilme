@@ -1,3 +1,6 @@
+import { getMovieExtrasMap } from './movieExtrasStore';
+import { listAllSubtitleRecords } from './subtitleStore';
+
 export const SITE_URL = (
   process.env.APP_URL ||
   process.env.NEXT_PUBLIC_APP_URL ||
@@ -30,6 +33,8 @@ export interface PublicMovieRecord {
   rating: number;
   tmdbId: string;
   updatedAtIso: string;
+  backdropUrl: string;
+  hasSubtitle: boolean;
 }
 
 interface FirestoreFieldValue {
@@ -180,6 +185,8 @@ async function fetchPublicCatalogUncached(): Promise<{
           fields.updatedAt?.timestampValue ||
           doc.updateTime ||
           new Date().toISOString(),
+        backdropUrl: '',
+        hasSubtitle: false,
       });
     }
 
@@ -197,6 +204,20 @@ async function fetchPublicCatalogUncached(): Promise<{
   }
 }
 
+function enrichWithLocalMetadata(movies: PublicMovieRecord[]): PublicMovieRecord[] {
+  const extras = getMovieExtrasMap();
+  const subs = listAllSubtitleRecords();
+  return movies.map((m) => {
+    const key = m.slug.toLowerCase();
+    const extra = extras[key];
+    return {
+      ...m,
+      backdropUrl: extra?.backdropUrl || m.backdropUrl || '',
+      hasSubtitle: Boolean(subs[key]),
+    };
+  });
+}
+
 export async function fetchPublicCatalogServer(forceRefresh = false): Promise<{
   movies: PublicMovieRecord[];
   genres: Array<{ name: string; count: number }>;
@@ -205,7 +226,10 @@ export async function fetchPublicCatalogServer(forceRefresh = false): Promise<{
   if (!forceRefresh && catalogCache) {
     const age = now - catalogCache.fetchedAt;
     if (age < FRESH_TTL_MS) {
-      return { movies: catalogCache.movies, genres: catalogCache.genres };
+      return {
+        movies: enrichWithLocalMetadata(catalogCache.movies),
+        genres: catalogCache.genres,
+      };
     }
     if (age < STALE_TTL_MS) {
       if (!inFlightCatalogFetch) {
@@ -213,7 +237,10 @@ export async function fetchPublicCatalogServer(forceRefresh = false): Promise<{
           inFlightCatalogFetch = null;
         });
       }
-      return { movies: catalogCache.movies, genres: catalogCache.genres };
+      return {
+        movies: enrichWithLocalMetadata(catalogCache.movies),
+        genres: catalogCache.genres,
+      };
     }
   }
 
@@ -222,7 +249,11 @@ export async function fetchPublicCatalogServer(forceRefresh = false): Promise<{
       inFlightCatalogFetch = null;
     });
   }
-  return inFlightCatalogFetch;
+  const result = await inFlightCatalogFetch;
+  return {
+    movies: enrichWithLocalMetadata(result.movies),
+    genres: result.genres,
+  };
 }
 
 export function escapeXml(str: string): string {

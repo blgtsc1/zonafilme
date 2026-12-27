@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Sparkles,
   Search,
   Star,
   Subtitles,
@@ -29,6 +30,7 @@ interface MovieDashboardProps {
   loading: boolean;
   togglingId: string | null;
   onRefresh: () => void;
+  onOpenTmdbEnricher: () => void;
   onManageSubtitle: (movie: Movie) => void;
   onAddNew: () => void;
   onEdit: (movie: Movie) => void;
@@ -42,6 +44,7 @@ export function MovieDashboard({
   loading,
   togglingId,
   onRefresh,
+  onOpenTmdbEnricher,
   onManageSubtitle,
   onAddNew,
   onEdit,
@@ -156,6 +159,17 @@ export function MovieDashboard({
               );
             })}
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenTmdbEnricher}
+            disabled={loading || movies.length === 0}
+            title="Completează automat an, notă IMDb, poster HD și backdrop din TMDB"
+            className="h-10 px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">TMDB auto</span>
+          </button>
 
           <button
             type="button"

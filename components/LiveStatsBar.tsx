@@ -66,7 +66,7 @@ export function LiveStatsBar({ initialStats }: LiveStatsBarProps) {
     >
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
         {/* Left: 3 compact real-time metrics */}
-        <div className="flex items-center flex-wrap gap-x-3 sm:gap-x-4 gap-y-1 text-xs shrink-0">
+        <div className="flex items-center flex-wrap gap-x-2.5 sm:gap-x-4 gap-y-1 text-[11px] sm:text-xs shrink-0">
           <div className="inline-flex items-center gap-1.5 text-[var(--zf-text)]">
             <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
@@ -83,8 +83,8 @@ export function LiveStatsBar({ initialStats }: LiveStatsBarProps) {
           </span>
 
           <div className="inline-flex items-center gap-1.5 text-[var(--zf-text)]">
-            <Tv className="w-3.5 h-3.5 text-[#f5b800] shrink-0" />
-            <span className="font-mono tabular-nums font-bold text-[#f5b800]">
+            <Tv className="w-3.5 h-3.5 text-[var(--zf-accent-text)] shrink-0" />
+            <span className="font-mono tabular-nums font-bold text-[var(--zf-accent-text)]">
               {stats.watchingNow}
             </span>
             <span className="text-[var(--zf-muted)]">
@@ -124,7 +124,7 @@ export function LiveStatsBar({ initialStats }: LiveStatsBarProps) {
                   >
                     <Play className="w-2.5 h-2.5 fill-[#f5b800] text-[#f5b800] shrink-0" />
                     <span className="max-w-[165px] sm:max-w-[210px] truncate">{item.title}</span>
-                    <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#f5b800]/15 text-[#f5b800] font-mono tabular-nums text-[10px] font-bold leading-none">
+                    <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--zf-accent-soft)] text-[var(--zf-accent-text)] font-mono tabular-nums text-[10px] font-bold leading-none">
                       {item.viewers}
                     </span>
                   </Link>
@@ -132,7 +132,7 @@ export function LiveStatsBar({ initialStats }: LiveStatsBarProps) {
               </div>
             </>
           ) : (
-            <span className="text-xs text-[var(--zf-muted)] whitespace-nowrap">
+            <span className="text-[11px] sm:text-xs text-[var(--zf-muted)] whitespace-nowrap">
               Dă play la un film pentru a apărea live aici
             </span>
           )}

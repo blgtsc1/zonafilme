@@ -28,7 +28,7 @@ export function FilmPageClient({
           <MovieDetailView movie={initialMovie} allMovies={initialCatalog} />
         </main>
         <SiteFooter />
-        <BottomNav activeTab="home" />
+        <BottomNav activeTab="none" />
       </div>
     </ErrorBoundary>
   );

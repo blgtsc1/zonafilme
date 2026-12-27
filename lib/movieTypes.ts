@@ -20,6 +20,8 @@ export interface Movie {
   createdBy: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+  backdropUrl?: string;
+  hasSubtitle?: boolean;
 }
 
 export interface MovieFormData {

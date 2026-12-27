@@ -37,6 +37,8 @@ function toClientMovie(record: PublicMovieRecord): Movie {
     createdBy: '',
     createdAt: null,
     updatedAt: null,
+    backdropUrl: record.backdropUrl || '',
+    hasSubtitle: Boolean(record.hasSubtitle),
   };
 }
 
@@ -148,6 +150,15 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
                 ratingCount: 1,
               }
             : undefined,
+      },
+      {
+        '@type': 'VideoObject',
+        name: movie.title,
+        description: movie.description || `Vizionează ${movie.title} online subtitrat.`,
+        thumbnailUrl: movie.backdropUrl || movie.posterUrl || undefined,
+        uploadDate: movie.updatedAtIso || undefined,
+        duration: movie.duration > 0 ? `PT${movie.duration}M` : undefined,
+        embedUrl: canonicalUrl,
       },
       {
         '@type': 'BreadcrumbList',

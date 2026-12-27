@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
+import { genreToSlug } from '@/lib/genreSlug';
 import { escapeXml, fetchPublicCatalogServer, SITE_URL } from '@/lib/serverCatalog';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const { movies } = await fetchPublicCatalogServer();
+  const { movies, genres } = await fetchPublicCatalogServer();
   const today = new Date().toISOString().slice(0, 10);
 
   const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
@@ -14,6 +15,20 @@ export async function GET() {
     { loc: `${SITE_URL}/llms.txt`, lastmod: today, changefreq: 'daily', priority: '0.8' },
     { loc: `${SITE_URL}/rss.xml`, lastmod: today, changefreq: 'daily', priority: '0.7' },
   ];
+
+  const seenGenreSlugs = new Set<string>();
+  for (const g of genres) {
+    const slug = genreToSlug(g.name);
+    if (slug && !seenGenreSlugs.has(slug)) {
+      seenGenreSlugs.add(slug);
+      entries.push({
+        loc: `${SITE_URL}/gen/${encodeURIComponent(slug)}`,
+        lastmod: today,
+        changefreq: 'daily',
+        priority: '0.85',
+      });
+    }
+  }
 
   for (const movie of movies.slice(0, 200)) {
     const lastmod = movie.updatedAtIso ? movie.updatedAtIso.slice(0, 10) : today;

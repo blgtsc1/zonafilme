@@ -8,12 +8,15 @@ import {
   Clock,
   Eye,
   Film,
+  Flag,
   Heart,
+  Loader2,
   Play,
   Share2,
   Star,
   ThumbsDown,
   ThumbsUp,
+  X,
   Youtube,
 } from 'lucide-react';
 import { trackAnalyticsEvent } from '@/lib/analyticsClient';
@@ -25,11 +28,14 @@ import {
   extractYouTubeEmbedUrl,
   isSafeExternalUrl,
 } from '@/lib/mediaUrl';
+import { genreToSlug } from '@/lib/genreSlug';
 import {
   formatDurationRo,
   getFavoriteSlugs,
   getVisitorId,
+  getWatchProgress,
   recordWatchHistory,
+  saveWatchProgress,
   toggleFavoriteSlug,
 } from '@/lib/userLibrary';
 import { CommentsSection } from './CommentsSection';
@@ -77,6 +83,60 @@ export function MovieDetailView({
           : 'watch';
 
   const [activeTab, setActiveTab] = useState<'watch' | 'trailer'>(resolvedInitialTab);
+  const [savedProgressSec, setSavedProgressSec] = useState<number>(0);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<
+    'broken_stream' | 'subtitle_issue' | 'audio_quality' | 'wrong_movie'
+  >('broken_stream');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [reportMessage, setReportMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    const saved = getWatchProgress(movie.slug);
+    if (saved && saved.currentTime >= 15) {
+      setSavedProgressSec(saved.currentTime);
+    } else {
+      setSavedProgressSec(0);
+    }
+  }, [movie.slug]);
+
+  const handleProgressUpdate = useCallback(
+    (cur: number, dur: number) => {
+      saveWatchProgress(movie.slug, cur, dur);
+    },
+    [movie.slug]
+  );
+
+  const handleSubmitReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (reportSubmitting) return;
+    setReportSubmitting(true);
+    setReportMessage(null);
+    try {
+      const res = await fetch('/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: movie.slug,
+          title: movie.title,
+          reason: reportReason,
+          details: reportDetails.trim(),
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+      if (!res.ok) {
+        setReportMessage({ type: 'err', text: data?.error || 'Nu s-a putut trimite raportarea.' });
+      } else {
+        setReportMessage({ type: 'ok', text: data?.message || 'Raportare trimisă! Mulțumim.' });
+        setReportDetails('');
+      }
+    } catch {
+      setReportMessage({ type: 'err', text: 'Eroare de rețea. Încearcă din nou.' });
+    } finally {
+      setReportSubmitting(false);
+    }
+  };
   const [subtitleState, setSubtitleState] = useState<{
     slug: string;
     track: ExternalSubtitleTrack | null;
@@ -358,9 +418,12 @@ export function MovieDetailView({
               key={movie.watchUrl.trim()}
               src={movie.watchUrl.trim()}
               poster={movie.posterUrl}
+              backdrop={movie.backdropUrl}
               title={movie.title}
               sourceType={watchSourceType}
               externalSubtitle={activeExternalSubtitle}
+              initialTimeSec={savedProgressSec}
+              onProgressUpdate={handleProgressUpdate}
               onPlaybackStart={handleMoviePlay}
               onPlaybackStateChange={handlePlaybackStateChange}
               onDurationDetected={handleDurationDetected}
@@ -418,8 +481,13 @@ export function MovieDetailView({
               IMDb {movie.rating.toFixed(1)}
             </span>
           )}
+          {(Boolean(activeExternalSubtitle) || Boolean(movie.hasSubtitle)) && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-emerald-500 font-bold text-xs">
+              SUB RO
+            </span>
+          )}
           <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-[var(--zf-border-strong)] bg-[var(--zf-surface)] text-[var(--zf-text)] font-bold text-xs">
-            1080p
+            HD
           </span>
           {movie.year > 0 && (
             <span className="font-mono tabular-nums font-medium text-[var(--zf-text-soft)]">
@@ -462,8 +530,8 @@ export function MovieDetailView({
               ) : (
                 <Link
                   key={genre}
-                  href={`/?gen=${encodeURIComponent(genre)}`}
-                  className="px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--zf-surface)] border border-[var(--zf-border)] text-[var(--zf-text-soft)] hover:border-[#f5b800]/60 hover:text-[#f5b800] transition-colors"
+                  href={`/gen/${encodeURIComponent(genreToSlug(genre))}`}
+                  className="px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--zf-surface)] border border-[var(--zf-border)] text-[var(--zf-text-soft)] hover:border-[#f5b800]/60 hover:text-[var(--zf-accent-text)] transition-colors"
                 >
                   {genre}
                 </Link>
@@ -476,7 +544,7 @@ export function MovieDetailView({
       {/* 5-Column Action Bar (Îmi place, Nu-mi place, Favorite, Trailer, Distribuie) */}
       <section
         aria-label="Acțiuni film"
-        className="grid grid-cols-5 gap-2 py-2.5 px-2 rounded-2xl bg-[var(--zf-surface)] border border-[var(--zf-border)]"
+        className="grid grid-cols-3 sm:grid-cols-6 gap-2 py-2.5 px-2 rounded-2xl bg-[var(--zf-surface)] border border-[var(--zf-border)]"
       >
         <button
           type="button"
@@ -558,7 +626,111 @@ export function MovieDetailView({
             {copiedShare ? 'Copiat!' : 'Distribuie'}
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setReportOpen((v) => !v);
+            setReportMessage(null);
+          }}
+          className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl transition-colors cursor-pointer ${
+            reportOpen
+              ? 'bg-rose-500/15 text-rose-400'
+              : 'text-[var(--zf-text-soft)] hover:bg-[var(--zf-surface-2)]'
+          }`}
+        >
+          <Flag className="w-4 h-4 sm:w-5 sm:h-5" />
+          <span className="text-[11px] sm:text-xs font-medium text-center leading-tight">
+            Raportează
+          </span>
+        </button>
       </section>
+
+      {/* Inline 2-click Problem Report Panel */}
+      {reportOpen && (
+        <section
+          aria-label="Raportează o problemă"
+          className="rounded-2xl bg-[var(--zf-surface)] border border-rose-500/30 p-4 sm:p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-bold text-[var(--zf-text)] inline-flex items-center gap-2">
+              <Flag className="w-4 h-4 text-rose-400" />
+              Raportează o problemă cu acest film
+            </p>
+            <button
+              type="button"
+              onClick={() => setReportOpen(false)}
+              aria-label="Închide formularul"
+              className="p-1 text-[var(--zf-muted)] hover:text-[var(--zf-text)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmitReport} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'broken_stream', label: 'Nu pornește filmul / eroare' },
+                  { id: 'subtitle_issue', label: 'Subtitrare lipsă / desincronizată' },
+                  { id: 'audio_quality', label: 'Sunet sau calitate slabă' },
+                  { id: 'wrong_movie', label: 'Alt film / detalii greșite' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setReportReason(opt.id)}
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold border text-left transition-colors cursor-pointer ${
+                    reportReason === opt.id
+                      ? 'bg-rose-500/15 border-rose-500/50 text-rose-400'
+                      : 'bg-[var(--zf-surface-2)] border-[var(--zf-border)] text-[var(--zf-text-soft)] hover:border-[var(--zf-border-strong)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <input
+              type="text"
+              value={reportDetails}
+              onChange={(e) => setReportDetails(e.target.value)}
+              maxLength={300}
+              placeholder="Detalii opționale (ex: se oprește la minutul 12)..."
+              className="w-full h-10 px-3.5 rounded-xl bg-[var(--zf-surface-2)] border border-[var(--zf-border)] text-xs sm:text-sm text-[var(--zf-text)] placeholder:text-[var(--zf-muted)] focus:outline-none focus:border-rose-400"
+            />
+
+            {reportMessage && (
+              <p
+                className={`text-xs font-semibold ${
+                  reportMessage.type === 'ok' ? 'text-emerald-500' : 'text-rose-400'
+                }`}
+              >
+                {reportMessage.text}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReportOpen(false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-[var(--zf-muted)] hover:text-[var(--zf-text)] cursor-pointer"
+              >
+                Anulează
+              </button>
+              <button
+                type="submit"
+                disabled={reportSubmitting}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {reportSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Trimite raportarea
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {/* Despre film Card (Synopsis + Metadata Grid + Cast Avatars) */}
       <section className="rounded-2xl bg-[var(--zf-surface)] border border-[var(--zf-border)] p-5 sm:p-6 space-y-5">
@@ -568,7 +740,7 @@ export function MovieDetailView({
 
         {cleanedDescription ? (
           <p className="text-sm sm:text-base text-[var(--zf-text-soft)] leading-relaxed">
-            {cleanedDescription}
+            {cleanedDescription.replace(/\.{2,}$/, '.')}
           </p>
         ) : (
           <p className="text-sm text-[var(--zf-muted)] italic">
@@ -576,7 +748,7 @@ export function MovieDetailView({
           </p>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-[var(--zf-border)] text-xs sm:text-sm">
+        <div className="grid grid-cols-3 gap-3 pt-2 border-t border-[var(--zf-border)] text-xs sm:text-sm">
           <div>
             <p className="text-[var(--zf-muted)] text-xs">Nota IMDb</p>
             <p className="font-semibold text-[var(--zf-text)] mt-0.5">
@@ -591,12 +763,6 @@ export function MovieDetailView({
             <p className="text-[var(--zf-muted)] text-xs">Durată</p>
             <p className="font-semibold text-[var(--zf-text)] mt-0.5">
               {formattedDuration || 'N/A'}
-            </p>
-          </div>
-          <div>
-            <p className="text-[var(--zf-muted)] text-xs">Gen</p>
-            <p className="font-semibold text-[var(--zf-text)] mt-0.5 truncate">
-              {movie.genres.join(', ') || 'Film'}
             </p>
           </div>
         </div>
