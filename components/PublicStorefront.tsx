@@ -18,6 +18,7 @@ import {
   Search,
   SlidersHorizontal,
   Star,
+  Tv,
   X,
   Youtube,
 } from 'lucide-react';
@@ -522,6 +523,13 @@ function PublicStorefrontInner({
                 }`}
               >
                 Toate
+              </Link>
+              <Link
+                href="/seriale"
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-4 py-1.5 rounded-full text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap shrink-0 bg-[var(--zf-accent-soft)] text-[var(--zf-accent-text)] border-[#f5b800]/50 hover:bg-[#f5b800] hover:text-[#111318]"
+              >
+                <Tv className="w-3.5 h-3.5 shrink-0" />
+                Seriale
               </Link>
               {populatedGenres.map((genre) => {
                 const isSelected =

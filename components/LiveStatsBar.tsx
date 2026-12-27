@@ -118,7 +118,7 @@ export function LiveStatsBar({ initialStats }: LiveStatsBarProps) {
                 {stats.watchingMovies.map((item) => (
                   <Link
                     key={item.slug}
-                    href={`/film/${item.slug}`}
+                    href={item.slug.startsWith('seriale/') ? `/${item.slug}` : `/film/${item.slug}`}
                     title={`Vizionează ${item.title} (${item.viewers} ${item.viewers === 1 ? 'spectator' : 'spectatori'})`}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--zf-surface-2)] hover:bg-[var(--zf-surface-hover)] border border-[var(--zf-border)] hover:border-[#f5b800]/60 text-xs font-medium text-[var(--zf-text)] transition-colors whitespace-nowrap shrink-0"
                   >

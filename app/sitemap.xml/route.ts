@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { genreToSlug } from '@/lib/genreSlug';
+import { listPublishedSeries } from '@/lib/seriesStore';
 import { escapeXml, fetchPublicCatalogServer, SITE_URL } from '@/lib/serverCatalog';
 
 export const runtime = 'nodejs';
@@ -7,10 +8,12 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const { movies, genres } = await fetchPublicCatalogServer();
+  const series = listPublishedSeries();
   const today = new Date().toISOString().slice(0, 10);
 
   const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
     { loc: `${SITE_URL}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
+    { loc: `${SITE_URL}/seriale`, lastmod: today, changefreq: 'daily', priority: '0.9' },
     { loc: `${SITE_URL}/cere-film`, lastmod: today, changefreq: 'daily', priority: '0.8' },
     { loc: `${SITE_URL}/llms.txt`, lastmod: today, changefreq: 'daily', priority: '0.8' },
     { loc: `${SITE_URL}/rss.xml`, lastmod: today, changefreq: 'daily', priority: '0.7' },
@@ -28,6 +31,16 @@ export async function GET() {
         priority: '0.85',
       });
     }
+  }
+
+  for (const s of series.slice(0, 200)) {
+    const lastmod = s.updatedAt ? new Date(s.updatedAt).toISOString().slice(0, 10) : today;
+    entries.push({
+      loc: `${SITE_URL}/seriale/${encodeURIComponent(s.slug)}`,
+      lastmod,
+      changefreq: 'daily',
+      priority: '0.85',
+    });
   }
 
   for (const movie of movies.slice(0, 200)) {

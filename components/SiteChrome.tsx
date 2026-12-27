@@ -15,14 +15,17 @@ import {
   Search,
   Star,
   Sun,
+  Tv,
   User,
   X,
 } from 'lucide-react';
 import { applyTheme, getStoredTheme, THEME_CHANGE_EVENT } from '@/lib/userLibrary';
 
-export type BottomNavTab = 'home' | 'genres' | 'top' | 'favorites' | 'history' | 'request' | 'none';
+export type BottomNavTab = 'home' | 'series' | 'genres' | 'top' | 'favorites' | 'history' | 'request' | 'none';
 
 interface SearchSuggestion {
+  kind?: 'movie' | 'series';
+  href?: string;
   slug: string;
   title: string;
   year: number;
@@ -30,6 +33,7 @@ interface SearchSuggestion {
   posterUrl: string;
   genres: string[];
   hasSubtitle?: boolean;
+  episodeCount?: number;
 }
 
 interface SiteHeaderProps {
@@ -234,6 +238,15 @@ export function SiteHeader({
             Acasă
           </Link>
           <Link
+            href="/seriale"
+            className={`inline-flex items-center gap-1.5 transition-colors hover:text-[var(--zf-accent-text)] ${
+              activeNav === 'series' ? 'text-[var(--zf-accent-text)] font-semibold' : ''
+            }`}
+          >
+            <Tv className="w-4 h-4" />
+            Seriale
+          </Link>
+          <Link
             href="/#genuri"
             className={`transition-colors hover:text-[var(--zf-accent-text)] ${
               activeNav === 'genres' ? 'text-[var(--zf-accent-text)] font-semibold' : ''
@@ -390,9 +403,14 @@ export function SiteHeader({
                 ) : (
                   <ul className="divide-y divide-[var(--zf-border)]">
                     {suggestions.map((item) => (
-                      <li key={item.slug}>
+                      <li key={`${item.kind || 'movie'}-${item.slug}`}>
                         <Link
-                          href={`/film/${encodeURIComponent(item.slug)}`}
+                          href={
+                            item.href ||
+                            (item.kind === 'series'
+                              ? `/seriale/${encodeURIComponent(item.slug)}`
+                              : `/film/${encodeURIComponent(item.slug)}`)
+                          }
                           onClick={() => {
                             setSuggestOpen(false);
                             setSearchOpen(false);
@@ -425,6 +443,11 @@ export function SiteHeader({
                             </p>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {item.kind === 'series' && (
+                              <span className="px-1.5 py-0.5 rounded bg-[var(--zf-accent-soft)] border border-[#f5b800]/40 text-[var(--zf-accent-text)] text-[10px] font-bold">
+                                SERIAL{typeof item.episodeCount === 'number' ? ` · ${item.episodeCount} EP` : ''}
+                              </span>
+                            )}
                             {item.hasSubtitle && (
                               <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-500 text-[10px] font-bold">
                                 SUB RO
@@ -539,6 +562,11 @@ export function SiteFooter() {
               <li>
                 <Link href="/" className="hover:text-[var(--zf-accent-text)] transition-colors">
                   Acasă
+                </Link>
+              </li>
+              <li>
+                <Link href="/seriale" className="hover:text-[var(--zf-accent-text)] transition-colors">
+                  Seriale
                 </Link>
               </li>
               <li>

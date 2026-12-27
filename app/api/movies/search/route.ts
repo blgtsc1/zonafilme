@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { scoreMovieSearchMatch } from '@/lib/genreSlug';
+import { listPublishedSeries } from '@/lib/seriesStore';
 import { checkRateLimit, extractClientIp } from '@/lib/serverAuth';
 import { fetchPublicCatalogServer } from '@/lib/serverCatalog';
 
@@ -19,23 +20,56 @@ export async function GET(req: NextRequest) {
   }
 
   const { movies } = await fetchPublicCatalogServer();
-  const scored = movies
-    .map((m) => ({ movie: m, score: scoreMovieSearchMatch(m, q) }))
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || b.movie.rating - a.movie.rating || b.movie.year - a.movie.year)
-    .slice(0, 6)
-    .map(({ movie }) => ({
-      slug: movie.slug,
-      title: movie.title,
-      year: movie.year,
-      rating: movie.rating,
-      posterUrl: movie.posterUrl,
-      genres: movie.genres.slice(0, 2),
-      hasSubtitle: movie.hasSubtitle,
-    }));
+  const series = listPublishedSeries();
+
+  const movieMatches = movies
+    .map((m) => ({
+      score: scoreMovieSearchMatch(m, q),
+      rating: m.rating,
+      year: m.year,
+      item: {
+        kind: 'movie' as const,
+        slug: m.slug,
+        href: `/film/${encodeURIComponent(m.slug)}`,
+        title: m.title,
+        year: m.year,
+        rating: m.rating,
+        posterUrl: m.posterUrl,
+        genres: m.genres.slice(0, 2),
+        hasSubtitle: m.hasSubtitle,
+      },
+    }))
+    .filter((entry) => entry.score > 0);
+
+  const seriesMatches = series
+    .map((s) => ({
+      score: scoreMovieSearchMatch(
+        { title: s.title, slug: s.slug, cast: s.cast, genres: s.genres, year: s.year },
+        q
+      ),
+      rating: s.rating,
+      year: s.year,
+      item: {
+        kind: 'series' as const,
+        slug: s.slug,
+        href: `/seriale/${encodeURIComponent(s.slug)}`,
+        title: s.title,
+        year: s.year,
+        rating: s.rating,
+        posterUrl: s.posterUrl,
+        genres: s.genres.slice(0, 2),
+        episodeCount: s.episodes.length,
+      },
+    }))
+    .filter((entry) => entry.score > 0);
+
+  const combined = [...seriesMatches, ...movieMatches]
+    .sort((a, b) => b.score - a.score || b.rating - a.rating || b.year - a.year)
+    .slice(0, 8)
+    .map((entry) => entry.item);
 
   return NextResponse.json(
-    { results: scored },
+    { results: combined },
     { headers: { 'Cache-Control': 'public, max-age=30' } }
   );
 }

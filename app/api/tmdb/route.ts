@@ -29,6 +29,14 @@ const TMDB_GENRE_MAP: Record<number, string> = {
   53: 'Thriller',
   10752: 'Război',
   37: 'Western',
+  10759: 'Acțiune',
+  10762: 'Familie',
+  10763: 'Știri',
+  10764: 'Reality',
+  10765: 'SF',
+  10766: 'Dramă',
+  10767: 'Talk',
+  10768: 'Război',
 };
 
 function extractTmdbId(rawInput: string): string | null {
@@ -44,9 +52,9 @@ function extractTmdbId(rawInput: string): string | null {
   // https://www.themoviedb.org/movie/27205-inception
   // https://www.themoviedb.org/movie/27205
   // https://themoviedb.org/movie/27205?language=ro-RO
-  const match = trimmed.match(/themoviedb\.org\/movie\/(\d+)/i);
-  if (match && match[1]) {
-    return match[1];
+  const match = trimmed.match(/themoviedb\.org\/(movie|tv)\/(\d+)/i);
+  if (match && match[2]) {
+    return match[2];
   }
 
   return null;
@@ -72,8 +80,14 @@ interface TmdbMovieResponse {
   id: number;
   title?: string;
   original_title?: string;
+  name?: string;
+  original_name?: string;
   release_date?: string;
+  first_air_date?: string;
   runtime?: number | null;
+  episode_run_time?: number[];
+  number_of_seasons?: number;
+  number_of_episodes?: number;
   overview?: string;
   poster_path?: string | null;
   backdrop_path?: string | null;
@@ -220,6 +234,10 @@ export async function GET(req: NextRequest) {
   const input = req.nextUrl.searchParams.get('input') || '';
   const queryTitle = (req.nextUrl.searchParams.get('query') || '').trim();
   const queryYear = (req.nextUrl.searchParams.get('year') || '').trim();
+  const mediaTypeParam = (req.nextUrl.searchParams.get('mediaType') || '').trim().toLowerCase();
+  const isTv = mediaTypeParam === 'tv' || /themoviedb\.org\/tv\/\d+/i.test(input);
+  const tmdbKind = isTv ? 'tv' : 'movie';
+  const yearFilterKey = isTv ? 'first_air_date_year' : 'year';
   let tmdbId = extractTmdbId(input);
 
   // Support searching TMDB by movie title (used by bulk TMDB enricher)
@@ -236,9 +254,9 @@ export async function GET(req: NextRequest) {
     const parsedYear = /^\d{4}$/.test(queryYear) && Number(queryYear) < 2026 ? queryYear : '';
 
     for (const candidate of candidates) {
-      const yearParam = parsedYear ? `&year=${encodeURIComponent(parsedYear)}` : '';
+      const yearParam = parsedYear ? `&${yearFilterKey}=${encodeURIComponent(parsedYear)}` : '';
       const searchRes = await fetchTmdb(
-        `/search/movie?query=${encodeURIComponent(candidate)}&language=ro-RO&include_adult=false${yearParam}`,
+        `/search/${tmdbKind}?query=${encodeURIComponent(candidate)}&language=ro-RO&include_adult=false${yearParam}`,
         apiKey
       );
       if (searchRes.ok) {
@@ -252,7 +270,7 @@ export async function GET(req: NextRequest) {
       }
       if (parsedYear) {
         const fallbackRes = await fetchTmdb(
-          `/search/movie?query=${encodeURIComponent(candidate)}&language=ro-RO&include_adult=false`,
+          `/search/${tmdbKind}?query=${encodeURIComponent(candidate)}&language=ro-RO&include_adult=false`,
           apiKey
         );
         if (fallbackRes.ok) {
@@ -281,7 +299,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const roRes = await fetchTmdb(
-      `/movie/${tmdbId}?language=ro-RO&append_to_response=credits,videos`,
+      `/${tmdbKind}/${tmdbId}?language=ro-RO&append_to_response=credits,videos`,
       apiKey
     );
 
@@ -302,7 +320,7 @@ export async function GET(req: NextRequest) {
 
     if (roRes.status === 404) {
       return NextResponse.json(
-        { error: `Nu a fost găsit niciun film pe TMDB cu ID-ul ${tmdbId}.` },
+        { error: `Nu a fost găsit niciun ${isTv ? 'serial' : 'film'} pe TMDB cu ID-ul ${tmdbId}.` },
         { status: 404 }
       );
     }
@@ -322,7 +340,7 @@ export async function GET(req: NextRequest) {
     // Fallback to English for overview or trailer if missing in Romanian
     if (!overview || !trailerUrl) {
       const enRes = await fetchTmdb(
-        `/movie/${tmdbId}?language=en-US&append_to_response=videos`,
+        `/${tmdbKind}/${tmdbId}?language=en-US&append_to_response=videos`,
         apiKey
       );
       if (enRes.ok) {
@@ -336,7 +354,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const yearStr = roData.release_date?.slice(0, 4) || '';
+    const yearStr = (isTv ? roData.first_air_date : roData.release_date)?.slice(0, 4) || '';
     const parsedYear = /^\d{4}$/.test(yearStr) ? Number(yearStr) : new Date().getFullYear();
 
     const genres = Array.from(
@@ -358,18 +376,36 @@ export async function GET(req: NextRequest) {
         ? Math.round(roData.vote_average * 10) / 10
         : 0;
 
+    const resolvedTitle = isTv
+      ? roData.name || roData.original_name || roData.title || ''
+      : roData.title || roData.original_title || roData.name || '';
+    const resolvedDuration = isTv
+      ? Array.isArray(roData.episode_run_time) && roData.episode_run_time[0] > 0
+        ? Math.min(roData.episode_run_time[0], 1000)
+        : 0
+      : typeof roData.runtime === 'number' && roData.runtime > 0
+        ? Math.min(roData.runtime, 1000)
+        : 0;
+
     return NextResponse.json({
+      mediaType: tmdbKind,
       tmdbId: String(roData.id),
-      title: (roData.title || roData.original_title || '').slice(0, 200),
+      title: resolvedTitle.slice(0, 200),
       year: parsedYear,
       genres,
-      duration: typeof roData.runtime === 'number' && roData.runtime > 0 ? Math.min(roData.runtime, 1000) : 0,
+      duration: resolvedDuration,
       description: overview.slice(0, 5000),
       cast: cast.slice(0, 1000),
       posterUrl: roData.poster_path ? `${TMDB_IMAGE_BASE}${roData.poster_path}` : '',
       backdropUrl: roData.backdrop_path ? `${TMDB_BACKDROP_BASE}${roData.backdrop_path}` : '',
       trailerUrl,
       rating: Math.max(0, Math.min(10, rating)),
+      ...(isTv
+        ? {
+            numberOfSeasons: roData.number_of_seasons || 0,
+            numberOfEpisodes: roData.number_of_episodes || 0,
+          }
+        : {}),
     });
   } catch (err) {
     console.error('TMDB fetch error:', err);

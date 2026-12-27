@@ -17,6 +17,7 @@ import {
   MessageSquarePlus,
   Plus,
   Tags,
+  Tv,
   X,
 } from 'lucide-react';
 import { auth } from '@/lib/firebase';
@@ -36,6 +37,7 @@ import { AdminCategoriesPanel } from './AdminCategoriesPanel';
 import { AdminCommentsPanel } from './AdminCommentsPanel';
 import { AdminReportsPanel } from './AdminReportsPanel';
 import { AdminRequestsPanel } from './AdminRequestsPanel';
+import { AdminSeriesPanel } from './AdminSeriesPanel';
 import { AdminTmdbEnricherModal } from './AdminTmdbEnricherModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -45,7 +47,7 @@ import { MovieForm, type MovieSubmitSubtitleOptions } from './MovieForm';
 import { readFileAsBase64, SubtitleManagerModal } from './SubtitleManagerModal';
 import { ToastNotification, type ToastMessage } from './ToastNotification';
 
-type ActiveView = 'dashboard' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
+type ActiveView = 'dashboard' | 'series' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
 type AdminStatus = 'idle' | 'checking' | 'authorized' | 'denied';
 
 function extractFriendlyError(err: unknown, fallback: string): string {
@@ -83,6 +85,7 @@ function AdminAppInner() {
   const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [openReportsCount, setOpenReportsCount] = useState(0);
+  const [seriesCount, setSeriesCount] = useState(0);
   const [showTmdbEnricher, setShowTmdbEnricher] = useState(false);
   const [subtitleMovie, setSubtitleMovie] = useState<Movie | null>(null);
   const [moviesLoading, setMoviesLoading] = useState(false);
@@ -282,6 +285,21 @@ function AdminAppInner() {
             firebaseUser
               .getIdToken()
               .then((token) =>
+                fetch('/api/admin/series', {
+                  headers: { Authorization: `Bearer ${token}` },
+                  cache: 'no-store',
+                })
+              )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d: { series?: unknown[] } | null) => {
+                if (active && Array.isArray(d?.series)) {
+                  setSeriesCount(d.series.length);
+                }
+              })
+              .catch(() => undefined);
+            firebaseUser
+              .getIdToken()
+              .then((token) =>
                 fetch('/api/admin/reports', {
                   headers: { Authorization: `Bearer ${token}` },
                   cache: 'no-store',
@@ -343,6 +361,13 @@ function AdminAppInner() {
 
   const openAnalytics = () => {
     setView('analytics');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openSeries = () => {
+    setView('series');
     setEditingMovie(null);
     setFormServerError(null);
     setMobileMenuOpen(false);
@@ -540,6 +565,8 @@ function AdminAppInner() {
   const breadcrumbLabel =
     view === 'dashboard'
       ? 'Catalog filme'
+      : view === 'series'
+        ? 'Seriale & Episoade'
       : view === 'categories'
         ? 'Categorii & Genuri'
         : view === 'comments'
@@ -602,6 +629,26 @@ function AdminAppInner() {
             >
               <LayoutList className="w-4 h-4 shrink-0" />
               Catalog filme
+            </button>
+
+            <button
+              type="button"
+              onClick={openSeries}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'series'
+                  ? 'bg-white/[0.06] text-amber-400'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Tv className="w-4 h-4 shrink-0" />
+                Seriale
+              </span>
+              {seriesCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-extrabold font-mono tabular-nums">
+                  {seriesCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -754,7 +801,16 @@ function AdminAppInner() {
           </div>
 
           <div className="shrink-0">
-            {view === 'dashboard' ||
+            {view === 'series' ? (
+              <button
+                type="button"
+                onClick={openDashboard}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-zinc-200 bg-[#171A21] hover:bg-[#1E222B] border border-white/[0.08] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Catalog filme
+              </button>
+            ) : view === 'dashboard' ||
             view === 'analytics' ||
             view === 'categories' ||
             view === 'comments' ||
@@ -796,6 +852,12 @@ function AdminAppInner() {
               onEdit={openEditForm}
               onToggleStatus={handleToggleStatus}
               onRequestDelete={setMovieToDelete}
+            />
+          ) : view === 'series' ? (
+            <AdminSeriesPanel
+              user={user}
+              onNotify={showToast}
+              onCountChange={setSeriesCount}
             />
           ) : view === 'categories' ? (
             <AdminCategoriesPanel
