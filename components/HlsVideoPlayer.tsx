@@ -191,6 +191,7 @@ export function HlsVideoPlayer({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
+  const [slowBuffering, setSlowBuffering] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -285,6 +286,19 @@ export function HlsVideoPlayer({
       onPlaybackStateChangeRef.current?.(false);
     }
   }, [errorMessage]);
+
+  useEffect(() => {
+    if (!hasStarted || !isBuffering || errorMessage) {
+      setSlowBuffering(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSlowBuffering(true);
+    }, 8000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [hasStarted, isBuffering, errorMessage]);
   const [errorHint, setErrorHint] = useState<string | null>(null);
   // External .m3u8 hosts (filmm.link and similar) send a locked CORS origin, so the
   // browser cannot load them directly. Start those through the same-origin proxy.
@@ -378,9 +392,9 @@ export function HlsVideoPlayer({
           abrEwmaDefaultEstimate: 1_500_000,
           abrBandWidthFactor: 0.95,
           abrBandWidthUpFactor: 0.7,
-          maxBufferLength: 60,
-          maxMaxBufferLength: 120,
-          maxBufferSize: 120 * 1000 * 1000,
+          maxBufferLength: 45,
+          maxMaxBufferLength: 90,
+          maxBufferSize: 90 * 1000 * 1000,
           backBufferLength: 30,
           maxBufferHole: 0.5,
           maxFragLookUpTolerance: 0.25,
@@ -391,9 +405,22 @@ export function HlsVideoPlayer({
           nudgeMaxRetry: 5,
           manifestLoadingTimeOut: 15_000,
           manifestLoadingMaxRetry: useProxy ? 1 : 2,
-          fragLoadingTimeOut: 35_000,
-          fragLoadingMaxRetry: 6,
-          fragLoadingRetryDelay: 500,
+          fragLoadPolicy: {
+            default: {
+              maxTimeToFirstByteMs: 15_000,
+              maxLoadTimeMs: 120_000,
+              timeoutRetry: {
+                maxNumRetry: 4,
+                retryDelayMs: 500,
+                maxRetryDelayMs: 4_000,
+              },
+              errorRetry: {
+                maxNumRetry: 6,
+                retryDelayMs: 500,
+                maxRetryDelayMs: 6_000,
+              },
+            },
+          },
           levelLoadingTimeOut: 15_000,
           levelLoadingMaxRetry: 2,
         });
@@ -1085,10 +1112,15 @@ export function HlsVideoPlayer({
 
       {/* Buffering spinner */}
       {hasStarted && isBuffering && !errorMessage && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center pointer-events-none px-4">
           <div className="w-12 h-12 rounded-full bg-black/65 flex items-center justify-center">
             <Loader2 className="w-6 h-6 text-rose-500 animate-spin" />
           </div>
+          {slowBuffering && (
+            <span className="mt-2.5 rounded-full bg-black/75 border border-white/10 px-3 py-1 text-[11px] font-medium text-zinc-200 shadow-lg text-center">
+              Conexiune lentă (1080p) — se încarcă bufferul…
+            </span>
+          )}
         </div>
       )}
 
