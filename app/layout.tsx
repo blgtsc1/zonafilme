@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { AnalyticsTracker } from '@/components/AnalyticsTracker';
+import { ShareSitePopup } from '@/components/ShareSitePopup';
 import { ENTITY_LINKS, SITE_URL } from '@/lib/serverCatalog';
 import './globals.css';
 
@@ -154,6 +155,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         className="font-sans antialiased selection:bg-[#f5b800]/30 selection:text-amber-100"
       >
         <AnalyticsTracker />
+        <ShareSitePopup />
         {children}
       </body>
     </html>
