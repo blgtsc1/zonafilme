@@ -304,6 +304,7 @@ export function HlsVideoPlayer({
     let hls: Hls | null = null;
     let lastMediaRecoveryAt = 0;
     let lastAudioSwapAt = 0;
+    let lastGapNudgeAt = 0;
 
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -364,30 +365,35 @@ export function HlsVideoPlayer({
         hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
-          // Progressive Fetch streaming: decodes and plays the first video frames as soon as
-          // the first ~300 KB of a large (8-10 MB) .ts segment arrive instead of waiting 100%.
-          progressive: true,
+          // Atomic segment loading (XhrLoader): avoids sawtooth 1s play / 6s buffer stalls
+          // and PTS/DTS boundary hiccups on slower mobile 4G and Android WebView (Messenger).
+          progressive: false,
           testBandwidth: false,
           startFragPrefetch: true,
           autoStartLoad: true,
           startPosition: 0,
           startLevel: -1,
           capLevelToPlayerSize: true,
+          capLevelOnFPSDrop: true,
           abrEwmaDefaultEstimate: 1_500_000,
           abrBandWidthFactor: 0.95,
           abrBandWidthUpFactor: 0.7,
-          maxBufferLength: 30,
-          maxMaxBufferLength: 60,
-          maxBufferSize: 60 * 1000 * 1000,
+          maxBufferLength: 60,
+          maxMaxBufferLength: 120,
+          maxBufferSize: 120 * 1000 * 1000,
           backBufferLength: 30,
           maxBufferHole: 0.5,
+          maxFragLookUpTolerance: 0.25,
+          maxStarvationDelay: 4,
+          maxLoadingDelay: 4,
           highBufferWatchdogPeriod: 2,
           nudgeOffset: 0.1,
           nudgeMaxRetry: 5,
           manifestLoadingTimeOut: 15_000,
           manifestLoadingMaxRetry: useProxy ? 1 : 2,
           fragLoadingTimeOut: 35_000,
-          fragLoadingMaxRetry: 4,
+          fragLoadingMaxRetry: 6,
+          fragLoadingRetryDelay: 500,
           levelLoadingTimeOut: 15_000,
           levelLoadingMaxRetry: 2,
         });
@@ -432,7 +438,28 @@ export function HlsVideoPlayer({
         });
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (destroyed || !data.fatal) return;
+          if (destroyed) return;
+          if (!data.fatal) {
+            if (data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR && video.buffered.length > 0) {
+              const now = Date.now();
+              if (now - lastGapNudgeAt > 2000) {
+                const cur = video.currentTime || 0;
+                for (let i = 0; i < video.buffered.length; i++) {
+                  const start = video.buffered.start(i);
+                  if (start > cur + 0.05 && start - cur <= 1.2) {
+                    lastGapNudgeAt = now;
+                    try {
+                      video.currentTime = start + 0.02;
+                    } catch {
+                      // ignore seek error
+                    }
+                    break;
+                  }
+                }
+              }
+            }
+            return;
+          }
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
             if (!useProxy) {
               // Automatically retry through our server-side HLS proxy to bypass browser CORS restrictions
