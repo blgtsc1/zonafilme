@@ -87,10 +87,20 @@ export function AdminTmdbEnricherModal({
             ? `input=${encodeURIComponent(movie.tmdbId)}`
             : `query=${encodeURIComponent(movie.title)}&year=${encodeURIComponent(String(movie.year || ''))}`;
 
-          const res = await fetch(`/api/tmdb?${qs}`, {
-            headers: { Authorization: `Bearer ${token}` },
-            cache: 'no-store',
-          });
+          let res: Response | null = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            res = await fetch(`/api/tmdb?${qs}`, {
+              headers: { Authorization: `Bearer ${token}` },
+              cache: 'no-store',
+            });
+            if (res.status !== 429 || stopRef.current || attempt === 2) {
+              break;
+            }
+            const raRaw = Number(res.headers.get('retry-after') || '3');
+            const waitSec = Number.isFinite(raRaw) ? Math.min(10, Math.max(2, raRaw)) : 3;
+            await new Promise((r) => setTimeout(r, waitSec * 1000));
+          }
+          if (!res) continue;
 
           if (!res.ok) {
             const errData = (await res.json().catch(() => null)) as { error?: string } | null;

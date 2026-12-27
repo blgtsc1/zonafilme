@@ -122,7 +122,7 @@ function pickYouTubeTrailer(videos?: TmdbVideo[]): string {
 
 export async function GET(req: NextRequest) {
   const clientIp = extractClientIp(req);
-  const rl = checkRateLimit('tmdb', clientIp, 30, 60_000);
+  const rl = checkRateLimit('tmdb', clientIp, 300, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: 'Prea multe cereri către TMDB. Încearcă din nou în câteva secunde.' },
@@ -221,6 +221,14 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(
         { error: 'Cheia API TMDB este invalidă sau expirată.' },
         { status: 401 }
+      );
+    }
+
+    if (roRes.status === 429) {
+      const retryAfter = roRes.headers.get('retry-after') || '3';
+      return NextResponse.json(
+        { error: 'Limita TMDB a fost atinsă temporar. Se reîncearcă...' },
+        { status: 429, headers: { 'Retry-After': retryAfter } }
       );
     }
 
