@@ -98,6 +98,7 @@ function AdminAppInner() {
   const [seriesCount, setSeriesCount] = useState(0);
   const [unreadContactCount, setUnreadContactCount] = useState(0);
   const [usersCount, setUsersCount] = useState(0);
+  const [pushSubscribersCount, setPushSubscribersCount] = useState(0);
   const [siteTheme, setSiteTheme] = useState<SiteTheme>('netflix');
   const [autoPushOnNewMovie, setAutoPushOnNewMovie] = useState(true);
   const [configSaving, setConfigSaving] = useState(false);
@@ -282,6 +283,21 @@ function AdminAppInner() {
               });
             void loadSubtitlesMap(firebaseUser);
             void loadCustomCategories(firebaseUser);
+            firebaseUser
+              .getIdToken()
+              .then((token) =>
+                fetch('/api/admin/announcements', {
+                  headers: { Authorization: `Bearer ${token}` },
+                  cache: 'no-store',
+                })
+              )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d: { subscriberCount?: number } | null) => {
+                if (active && typeof d?.subscriberCount === 'number') {
+                  setPushSubscribersCount(d.subscriberCount);
+                }
+              })
+              .catch(() => undefined);
             firebaseUser
               .getIdToken()
               .then((token) =>
@@ -843,7 +859,12 @@ function AdminAppInner() {
               }`}
             >
               <Bell className="w-4 h-4 shrink-0" />
-              Anunțuri & Push
+              <span className="flex-1 text-left">Anunțuri & Push</span>
+              {pushSubscribersCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold font-mono">
+                  {pushSubscribersCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -1164,7 +1185,7 @@ function AdminAppInner() {
               onRequestDelete={setMovieToDelete}
             />
           ) : view === 'announcements' ? (
-            <AdminAnnouncementsPanel user={user} onNotify={showToast} autoPushOnNewMovie={autoPushOnNewMovie} onToggleAutoPush={handleToggleAutoPush} configSaving={configSaving} />
+            <AdminAnnouncementsPanel user={user} onNotify={showToast} autoPushOnNewMovie={autoPushOnNewMovie} onToggleAutoPush={handleToggleAutoPush} configSaving={configSaving} onSubscriberCountChange={setPushSubscribersCount} />
           ) : view === 'chat' ? (
             <AdminChatPanel user={user} onNotify={showToast} />
           ) : view === 'users' ? (

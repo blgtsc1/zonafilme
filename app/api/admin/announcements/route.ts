@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   createAnnouncement,
   deleteAnnouncement,
+  getPushAnalyticsSnapshot,
   getSubscriptionCount,
   getVapidPublicKey,
   listAnnouncements,
@@ -24,6 +25,7 @@ export async function GET(req: NextRequest) {
     {
       announcements: listAnnouncements(),
       subscriberCount: getSubscriptionCount(),
+      pushStats: getPushAnalyticsSnapshot(),
       vapidPublicKey: getVapidPublicKey(),
     },
     { headers: { 'Cache-Control': 'no-store' } }
@@ -63,6 +65,7 @@ export async function POST(req: NextRequest) {
         pushResult,
         announcements: listAnnouncements(),
         subscriberCount: getSubscriptionCount(),
+        pushStats: getPushAnalyticsSnapshot(),
         message: pushResult
           ? `Anunț creat și trimis push (${pushResult.sent} dispozitive).`
           : 'Anunțul a fost publicat.',
@@ -85,6 +88,7 @@ export async function POST(req: NextRequest) {
         ok: true,
         announcements: listAnnouncements(),
         subscriberCount: getSubscriptionCount(),
+        pushStats: getPushAnalyticsSnapshot(),
         message: 'Anunțul a fost actualizat.',
       });
     }
@@ -95,6 +99,7 @@ export async function POST(req: NextRequest) {
         ok: true,
         announcements: listAnnouncements(),
         subscriberCount: getSubscriptionCount(),
+        pushStats: getPushAnalyticsSnapshot(),
         message: 'Anunțul a fost șters.',
       });
     }
@@ -106,6 +111,7 @@ export async function POST(req: NextRequest) {
         pushResult,
         announcements: listAnnouncements(),
         subscriberCount: getSubscriptionCount(),
+        pushStats: getPushAnalyticsSnapshot(),
         message: `Notificare push trimisă către ${pushResult.sent} ${
           pushResult.sent === 1 ? 'dispozitiv' : 'dispozitive'
         }${pushResult.failed > 0 ? ` (${pushResult.failed} eșuate)` : ''}.`,
@@ -143,6 +149,7 @@ export async function POST(req: NextRequest) {
         pushResult,
         announcements: listAnnouncements(),
         subscriberCount: getSubscriptionCount(),
+        pushStats: getPushAnalyticsSnapshot(),
         message: `Alertă live activată pe site și push trimis (${pushResult.sent} dispozitive).`,
       });
     }

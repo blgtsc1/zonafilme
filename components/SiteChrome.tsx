@@ -187,7 +187,7 @@ export function SiteHeader({
         const ok = await unsubscribeBrowserPush();
         if (ok) setPushSubscribed(false);
       } else {
-        const result = await subscribeBrowserPush();
+        const result = await subscribeBrowserPush('account');
         if (result === 'subscribed') setPushSubscribed(true);
       }
     } finally {
@@ -689,7 +689,7 @@ export function SiteFooter() {
       }
       return;
     }
-    const res = await subscribeBrowserPush();
+    const res = await subscribeBrowserPush('footer');
     if (res === 'subscribed') {
       setPushSubscribed(true);
       setPushStatus('Notificări activate!');

@@ -1,6 +1,8 @@
 'use client';
 
 export type PushSubscribeResult = 'subscribed' | 'denied' | 'unsupported' | 'error';
+export type PushSubscribeSource = 'prompt' | 'footer' | 'account';
+export type PushFunnelEvent = 'promptShown' | 'denied' | 'dismissed';
 
 export function isBrowserPushSupported(): boolean {
   return (
@@ -26,6 +28,20 @@ export async function getExistingPushSubscription(): Promise<PushSubscription | 
   }
 }
 
+export function trackPushEvent(event: PushFunnelEvent): void {
+  if (typeof window === 'undefined') return;
+  try {
+    void fetch('/api/push/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event }),
+      keepalive: true,
+    }).catch(() => undefined);
+  } catch {
+    // ignore tracking errors
+  }
+}
+
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -38,7 +54,9 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-export async function subscribeBrowserPush(): Promise<PushSubscribeResult> {
+export async function subscribeBrowserPush(
+  source: PushSubscribeSource = 'prompt'
+): Promise<PushSubscribeResult> {
   if (!isBrowserPushSupported()) return 'unsupported';
   try {
     const permission = await Notification.requestPermission();
@@ -56,7 +74,7 @@ export async function subscribeBrowserPush(): Promise<PushSubscribeResult> {
     const saveRes = await fetch('/api/push/subscribe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ subscription: sub.toJSON() }),
+      body: JSON.stringify({ subscription: sub.toJSON(), source }),
     });
     return saveRes.ok ? 'subscribed' : 'error';
   } catch {

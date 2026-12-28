@@ -8,6 +8,7 @@ import {
   getExistingPushSubscription,
   isBrowserPushSupported,
   subscribeBrowserPush,
+  trackPushEvent,
 } from '@/lib/pushClient';
 
 const DISMISS_KEY = 'zf_push_prompt_dismissed_v1';
@@ -43,6 +44,7 @@ export function PushOptInPrompt() {
       timer = window.setTimeout(() => {
         if (!cancelled && getBrowserPushPermission() === 'default') {
           setVisible(true);
+          trackPushEvent('promptShown');
         }
       }, SHOW_DELAY_MS);
     });
@@ -57,6 +59,7 @@ export function PushOptInPrompt() {
 
   const dismiss = () => {
     setVisible(false);
+    trackPushEvent('dismissed');
     try {
       localStorage.setItem(DISMISS_KEY, String(Date.now()));
     } catch {
@@ -67,12 +70,13 @@ export function PushOptInPrompt() {
   const handleEnable = async () => {
     setBusy(true);
     try {
-      const result = await subscribeBrowserPush();
+      const result = await subscribeBrowserPush('prompt');
       if (result === 'subscribed') {
         setStatus('subscribed');
         window.setTimeout(() => setVisible(false), 2400);
       } else if (result === 'denied') {
         setStatus('denied');
+        trackPushEvent('denied');
         try {
           localStorage.setItem(DISMISS_KEY, String(Date.now()));
         } catch {
