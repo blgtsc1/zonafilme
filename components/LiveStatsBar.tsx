@@ -64,7 +64,7 @@ export function LiveStatsBar({ initialStats }: LiveStatsBarProps) {
       aria-label="Statistici live și filme vizionate acum"
       className="border-b border-[var(--zf-border)] bg-[var(--zf-surface)]/85"
     >
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-1.5 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
         {/* Left: 3 compact real-time metrics */}
         <div className="flex items-center flex-wrap gap-x-2.5 sm:gap-x-4 gap-y-1 text-[11px] sm:text-xs shrink-0">
           <div className="inline-flex items-center gap-1.5 text-[var(--zf-text)]">

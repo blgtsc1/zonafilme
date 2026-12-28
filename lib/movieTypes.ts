@@ -22,6 +22,12 @@ export interface Movie {
   updatedAt?: Timestamp | null;
   backdropUrl?: string;
   hasSubtitle?: boolean;
+  country?: string;
+  audioLanguage?: string;
+  quality?: '4K' | 'Full HD' | 'HD' | 'CAM';
+  isDubbed?: boolean;
+  releaseDate?: string;
+  updatedAtIso?: string;
 }
 
 export interface MovieFormData {

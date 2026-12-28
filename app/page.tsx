@@ -35,6 +35,12 @@ function toClientMovie(record: PublicMovieRecord): Movie {
     updatedAt: null,
     backdropUrl: record.backdropUrl || '',
     hasSubtitle: Boolean(record.hasSubtitle),
+    country: record.country || '',
+    audioLanguage: record.audioLanguage || 'Engleză',
+    quality: record.quality || 'Full HD',
+    isDubbed: Boolean(record.isDubbed),
+    releaseDate: record.releaseDate || '',
+    updatedAtIso: record.updatedAtIso || '',
   };
 }
 

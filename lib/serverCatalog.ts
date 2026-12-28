@@ -1,4 +1,4 @@
-import { getMovieExtrasMap } from './movieExtrasStore';
+import { getMovieExtrasMap, type MovieQuality } from './movieExtrasStore';
 import { listAllSubtitleRecords } from './subtitleStore';
 
 export const SITE_URL = (
@@ -35,6 +35,11 @@ export interface PublicMovieRecord {
   updatedAtIso: string;
   backdropUrl: string;
   hasSubtitle: boolean;
+  country: string;
+  audioLanguage: string;
+  quality: MovieQuality;
+  isDubbed: boolean;
+  releaseDate: string;
 }
 
 interface FirestoreFieldValue {
@@ -187,6 +192,11 @@ async function fetchPublicCatalogUncached(): Promise<{
           new Date().toISOString(),
         backdropUrl: '',
         hasSubtitle: false,
+        country: '',
+        audioLanguage: 'Engleză',
+        quality: 'Full HD',
+        isDubbed: false,
+        releaseDate: '',
       });
     }
 
@@ -204,16 +214,39 @@ async function fetchPublicCatalogUncached(): Promise<{
   }
 }
 
+function inferQuality(m: PublicMovieRecord, explicit?: MovieQuality): MovieQuality {
+  if (explicit === '4K' || explicit === 'Full HD' || explicit === 'HD' || explicit === 'CAM') {
+    return explicit;
+  }
+  const haystack = `${m.title} ${m.watchUrl}`;
+  if (/\b(4k|2160p|uhd)\b/i.test(haystack)) return '4K';
+  if (/\b(cam|hdcam|hdts|telesync)\b/i.test(haystack)) return 'CAM';
+  return 'Full HD';
+}
+
 function enrichWithLocalMetadata(movies: PublicMovieRecord[]): PublicMovieRecord[] {
   const extras = getMovieExtrasMap();
   const subs = listAllSubtitleRecords();
   return movies.map((m) => {
     const key = m.slug.toLowerCase();
     const extra = extras[key];
+    const isDubbed =
+      typeof extra?.isDubbed === 'boolean'
+        ? extra.isDubbed
+        : extra?.audioLanguage === 'Română' ||
+          /\b(dublat|dub\s*ro)\b/i.test(`${m.title} ${m.description}`);
+    const audioLanguage = extra?.audioLanguage || (isDubbed ? 'Română' : 'Engleză');
+    const quality = inferQuality(m, extra?.quality);
+    const releaseDate = extra?.releaseDate || (m.year > 0 ? `${m.year}-01-01` : '');
     return {
       ...m,
       backdropUrl: extra?.backdropUrl || m.backdropUrl || '',
       hasSubtitle: Boolean(subs[key]),
+      country: extra?.country || '',
+      audioLanguage,
+      quality,
+      isDubbed,
+      releaseDate,
     };
   });
 }

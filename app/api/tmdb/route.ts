@@ -39,6 +39,70 @@ const TMDB_GENRE_MAP: Record<number, string> = {
   10768: 'Război',
 };
 
+const TMDB_COUNTRY_MAP: Record<string, string> = {
+  US: 'SUA',
+  GB: 'Marea Britanie',
+  UK: 'Marea Britanie',
+  RO: 'România',
+  FR: 'Franța',
+  ES: 'Spania',
+  KR: 'Coreea de Sud',
+  JP: 'Japonia',
+  CA: 'Canada',
+  DE: 'Germania',
+  IT: 'Italia',
+  AU: 'Australia',
+  IN: 'India',
+  CN: 'China',
+  MX: 'Mexic',
+  BR: 'Brazilia',
+  SE: 'Suedia',
+  NO: 'Norvegia',
+  DK: 'Danemarca',
+  NL: 'Olanda',
+  BE: 'Belgia',
+  IE: 'Irlanda',
+  PL: 'Polonia',
+  CZ: 'Cehia',
+  NZ: 'Noua Zeelandă',
+  TR: 'Turcia',
+  HU: 'Ungaria',
+  RU: 'Rusia',
+  AT: 'Austria',
+  CH: 'Elveția',
+  PT: 'Portugalia',
+  AR: 'Argentina',
+  TH: 'Thailanda',
+  HK: 'Hong Kong',
+  TW: 'Taiwan',
+  ZA: 'Africa de Sud',
+};
+
+const TMDB_LANG_MAP: Record<string, string> = {
+  en: 'Engleză',
+  ro: 'Română',
+  es: 'Spaniolă',
+  fr: 'Franceză',
+  ko: 'Coreeană',
+  ja: 'Japoneză',
+  de: 'Germană',
+  it: 'Italiană',
+  hi: 'Hindi',
+  zh: 'Chineză',
+  cn: 'Chineză',
+  pt: 'Portugheză',
+  ru: 'Rusă',
+  tr: 'Turcă',
+  pl: 'Poloneză',
+  sv: 'Suedeză',
+  no: 'Norvegiană',
+  da: 'Daneză',
+  nl: 'Olandeză',
+  hu: 'Maghiară',
+  th: 'Thailandeză',
+  ar: 'Arabă',
+};
+
 function extractTmdbId(rawInput: string): string | null {
   const trimmed = rawInput.trim();
   if (!trimmed) return null;
@@ -84,6 +148,9 @@ interface TmdbMovieResponse {
   original_name?: string;
   release_date?: string;
   first_air_date?: string;
+  original_language?: string;
+  production_countries?: Array<{ iso_3166_1?: string; name?: string }>;
+  origin_country?: string[];
   runtime?: number | null;
   episode_run_time?: number[];
   number_of_seasons?: number;
@@ -400,6 +467,21 @@ export async function GET(req: NextRequest) {
       backdropUrl: roData.backdrop_path ? `${TMDB_BACKDROP_BASE}${roData.backdrop_path}` : '',
       trailerUrl,
       rating: Math.max(0, Math.min(10, rating)),
+      country: (() => {
+        const iso =
+          roData.production_countries?.[0]?.iso_3166_1?.toUpperCase() ||
+          roData.origin_country?.[0]?.toUpperCase() ||
+          '';
+        return (iso && (TMDB_COUNTRY_MAP[iso] || roData.production_countries?.[0]?.name || iso)) || '';
+      })(),
+      audioLanguage: (() => {
+        const lang = (roData.original_language || '').toLowerCase();
+        return (lang && (TMDB_LANG_MAP[lang] || lang.toUpperCase())) || '';
+      })(),
+      releaseDate: (() => {
+        const raw = isTv ? roData.first_air_date : roData.release_date;
+        return raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : '';
+      })(),
       ...(isTv
         ? {
             numberOfSeasons: roData.number_of_seasons || 0,

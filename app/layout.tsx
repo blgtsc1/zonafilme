@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { AnalyticsTracker } from '@/components/AnalyticsTracker';
 import { AnnouncementBanner } from '@/components/AnnouncementBanner';
+import { PushOptInPrompt } from '@/components/PushOptInPrompt';
 import { UserAuthProvider } from '@/components/UserAuthProvider';
 import { ENTITY_LINKS, SITE_URL } from '@/lib/serverCatalog';
 import { getSiteConfig } from '@/lib/siteConfigStore';
@@ -168,6 +169,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <AnalyticsTracker />
         <UserAuthProvider>
           <AnnouncementBanner />
+          <PushOptInPrompt />
           {children}
         </UserAuthProvider>
       </body>

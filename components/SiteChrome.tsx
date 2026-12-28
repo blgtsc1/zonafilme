@@ -25,6 +25,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { subscribeBrowserPush, unsubscribeBrowserPush } from '@/lib/pushClient';
 import { useChatActivity } from '@/lib/useChatActivity';
 import { useUserAuth } from './UserAuthProvider';
 
@@ -57,69 +58,6 @@ interface SiteHeaderProps {
   onSearchChange?: (value: string) => void;
   onResetHome?: () => void;
   activeNav?: BottomNavTab;
-}
-
-function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const raw = window.atob(base64);
-  const buffer = new ArrayBuffer(raw.length);
-  const out = new Uint8Array(buffer);
-  for (let i = 0; i < raw.length; i += 1) {
-    out[i] = raw.charCodeAt(i);
-  }
-  return out;
-}
-
-async function subscribeBrowserPush(): Promise<'subscribed' | 'denied' | 'unsupported' | 'error'> {
-  if (
-    typeof window === 'undefined' ||
-    !('serviceWorker' in navigator) ||
-    !('PushManager' in window)
-  ) {
-    return 'unsupported';
-  }
-  try {
-    const permission = await Notification.requestPermission();
-    if (permission !== 'granted') return 'denied';
-    const annRes = await fetch('/api/announcements', { cache: 'no-store' });
-    const annData = (await annRes.json()) as { vapidPublicKey?: string };
-    if (!annData.vapidPublicKey) return 'error';
-
-    const reg = await navigator.serviceWorker.register('/sw.js');
-    await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(annData.vapidPublicKey),
-    });
-    const saveRes = await fetch('/api/push/subscribe', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ subscription: sub.toJSON() }),
-    });
-    return saveRes.ok ? 'subscribed' : 'error';
-  } catch {
-    return 'error';
-  }
-}
-
-async function unsubscribeBrowserPush(): Promise<boolean> {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return false;
-  try {
-    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
-    const sub = await reg?.pushManager.getSubscription();
-    if (sub) {
-      await fetch('/api/push/subscribe', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ endpoint: sub.endpoint }),
-      });
-      await sub.unsubscribe();
-    }
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function BrandMark({ compact = false }: { compact?: boolean }) {
