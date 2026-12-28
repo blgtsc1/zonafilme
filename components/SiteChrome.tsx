@@ -34,6 +34,7 @@ import {
   type SiteTheme,
   THEME_CHANGE_EVENT,
 } from '@/lib/userLibrary';
+import { useChatActivity } from '@/lib/useChatActivity';
 import { useUserAuth } from './UserAuthProvider';
 
 export type BottomNavTab =
@@ -187,6 +188,7 @@ export function SiteHeader({
 }: SiteHeaderProps) {
   const router = useRouter();
   const { user, isAdmin, openAuthModal, signOutUser } = useUserAuth();
+  const chatActivity = useChatActivity();
   const [searchOpen, setSearchOpen] = useState(Boolean(searchQuery));
   const [localSearch, setLocalSearch] = useState(searchQuery || '');
   const [theme, setTheme] = useState<SiteTheme>('dark');
@@ -392,12 +394,27 @@ export function SiteHeader({
           </Link>
           <Link
             href="/chat"
-            className={`inline-flex items-center gap-1.5 transition-colors hover:text-[var(--zf-accent-text)] ${
-              activeNav === 'chat' ? 'text-[var(--zf-accent-text)] font-semibold' : ''
+            className={`inline-flex items-center gap-1.5 transition-colors ${
+              activeNav === 'chat'
+                ? 'text-[var(--zf-accent-text)] font-semibold'
+                : chatActivity.hasPulse
+                  ? 'px-2.5 py-1 rounded-full border zf-chat-pulse font-bold'
+                  : 'hover:text-[var(--zf-accent-text)]'
             }`}
           >
-            <MessageCircle className="w-4 h-4" />
-            Chat
+            <MessageCircle className="w-4 h-4 shrink-0" />
+            <span>Chat</span>
+            {activeNav !== 'chat' && chatActivity.hasPulse && (
+              <span className="inline-flex items-center gap-1 ml-0.5">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500" />
+                </span>
+                <span className="text-[10px] font-mono font-extrabold tabular-nums leading-none">
+                  {chatActivity.unreadCount > 9 ? '9+' : chatActivity.unreadCount}
+                </span>
+              </span>
+            )}
           </Link>
           <Link
             href="/#genuri"

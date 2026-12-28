@@ -32,6 +32,7 @@ import {
   scoreMovieSearchMatch,
 } from '@/lib/genreSlug';
 import type { LiveStatsSnapshot } from '@/lib/liveStatsTypes';
+import { useChatActivity } from '@/lib/useChatActivity';
 import { MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
 import {
   formatDurationRo,
@@ -77,6 +78,7 @@ function PublicStorefrontInner({
   isGenrePage = false,
 }: PublicStorefrontProps) {
   const searchParams = useSearchParams();
+  const chatActivity = useChatActivity();
   const hasInitialMovies = Array.isArray(initialMovies) && initialMovies.length > 0;
 
   const [movies, setMovies] = useState<Movie[]>(() =>
@@ -556,10 +558,25 @@ function PublicStorefrontInner({
               </Link>
               <Link
                 href="/chat"
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium border transition-colors whitespace-nowrap shrink-0 bg-[var(--zf-surface)] text-[var(--zf-text-soft)] border-[var(--zf-border)] hover:border-[#f5b800]/60"
+                className={`inline-flex items-center gap-1.5 min-h-[36px] px-4 py-1.5 rounded-full text-xs sm:text-sm border transition-colors whitespace-nowrap shrink-0 ${
+                  chatActivity.hasPulse
+                    ? 'zf-chat-pulse font-bold'
+                    : 'font-medium bg-[var(--zf-surface)] text-[var(--zf-text-soft)] border-[var(--zf-border)] hover:border-[#f5b800]/60'
+                }`}
               >
                 <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                Chat
+                <span>Chat</span>
+                {chatActivity.hasPulse && (
+                  <span className="inline-flex items-center gap-1 ml-0.5">
+                    <span className="relative flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500" />
+                    </span>
+                    <span className="text-[10px] font-mono font-extrabold tabular-nums leading-none">
+                      {chatActivity.unreadCount > 9 ? '9+' : chatActivity.unreadCount}
+                    </span>
+                  </span>
+                )}
               </Link>
               {populatedGenres.map((genre) => {
                 const isSelected =

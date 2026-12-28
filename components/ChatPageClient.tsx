@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LiveStatsSnapshot } from '@/lib/liveStatsTypes';
+import { markChatSeen } from '@/lib/useChatActivity';
 import { useUserAuth } from './UserAuthProvider';
 import { ErrorBoundary } from './ErrorBoundary';
 import { LiveStatsBar } from './LiveStatsBar';
@@ -91,8 +92,10 @@ export function ChatPageClient({
   }, [refreshMessages]);
 
   useEffect(() => {
+    const latest = messages.length > 0 ? messages[messages.length - 1].createdAt : 0;
+    markChatSeen(latest);
     listEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length]);
+  }, [messages.length, messages]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();

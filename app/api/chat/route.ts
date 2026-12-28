@@ -11,8 +11,20 @@ export async function GET(req: NextRequest) {
   if (!rl.allowed) {
     return NextResponse.json({ messages: [] }, { status: 429 });
   }
+  const messages = listPublicChatMessages(120);
+  if (req.nextUrl.searchParams.get('summary') === '1') {
+    const latest = messages.length > 0 ? messages[messages.length - 1].createdAt : 0;
+    return NextResponse.json(
+      {
+        count: messages.length,
+        latestAt: latest,
+        recentTimestamps: messages.slice(-20).map((m) => m.createdAt),
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
   return NextResponse.json(
-    { messages: listPublicChatMessages(120) },
+    { messages },
     { headers: { 'Cache-Control': 'no-store' } }
   );
 }
