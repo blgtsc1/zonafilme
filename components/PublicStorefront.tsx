@@ -4,7 +4,6 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
-  CalendarClock,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -616,8 +615,6 @@ function PublicStorefrontInner({
     return [...seriesSuggestions, ...movieMatches].slice(0, 7);
   }, [allowedGenreMatchers, movies, searchQuery, seriesSuggestions]);
 
-  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
-
   const recentlyAddedMovies = useMemo(() => {
     return [...movies]
       .sort((a, b) => {
@@ -651,17 +648,6 @@ function PublicStorefrontInner({
       .slice(0, 12);
   }, [movies, statsMap]);
 
-  const upcomingMovies = useMemo(() => {
-    const future = movies
-      .filter((m) => Boolean(m.releaseDate && m.releaseDate > todayIso))
-      .sort((a, b) => (a.releaseDate || '').localeCompare(b.releaseDate || ''));
-    if (future.length >= 6) return future.slice(0, 12);
-    const futureIds = new Set(future.map((m) => m.id));
-    const latestReleases = [...movies]
-      .filter((m) => !futureIds.has(m.id) && m.year >= 2026)
-      .sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || '') || b.rating - a.rating);
-    return [...future, ...latestReleases].slice(0, 12);
-  }, [movies, todayIso]);
 
   const continueWatchingItems = useMemo(() => {
     if (continueList.length === 0 || movies.length === 0) return [];
@@ -1297,19 +1283,6 @@ function PublicStorefrontInner({
               allowedGenreMatchers={allowedGenreMatchers}
               statsMap={statsMap}
               onViewAll={() => jumpToCatalogWithSort('rating')}
-            />
-            <MovieRowSection
-              id="in-curand"
-              eyebrow="PREMIERE"
-              title="În curând"
-              icon={<CalendarClock className="w-3.5 h-3.5" />}
-              movies={upcomingMovies}
-              allowedGenreMatchers={allowedGenreMatchers}
-              statsMap={statsMap}
-              badgeFn={(movie) =>
-                movie.releaseDate && movie.releaseDate > todayIso ? 'ÎN CURÂND' : 'NOU 2026'
-              }
-              onViewAll={() => jumpToCatalogWithSort('year_desc', { y1: '2026', y2: '' })}
             />
           </div>
         )}
