@@ -28,7 +28,7 @@ import {
   extractYouTubeEmbedUrl,
   isSafeExternalUrl,
 } from '@/lib/mediaUrl';
-import { genreToSlug } from '@/lib/genreSlug';
+import { formatDisplayTitle, genreToSlug } from '@/lib/genreSlug';
 import {
   formatDurationRo,
   getFavoriteSlugs,
@@ -472,7 +472,7 @@ export function MovieDetailView({
       {/* Title, Badges & Genre Pills (SiteFilme Layout) */}
       <section className="space-y-3.5">
         <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--zf-text)] [text-wrap:balance]">
-          {movie.title}
+          {formatDisplayTitle(movie.title, movie.year)}
         </h1>
 
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-xs sm:text-sm text-[var(--zf-muted)]">

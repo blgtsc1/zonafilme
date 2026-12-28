@@ -274,8 +274,58 @@ function ensureMovieStats(rt: CommunityRuntime, slug: string): StoredMovieStats 
 
 // ---------- Movie Engagement Stats ----------
 
+let analyticsViewsCache: { map: Record<string, number>; fetchedAt: number } = {
+  map: {},
+  fetchedAt: 0,
+};
+
+function getAnalyticsMovieViewsMap(): Record<string, number> {
+  const now = Date.now();
+  if (now - analyticsViewsCache.fetchedAt < 30_000) {
+    return analyticsViewsCache.map;
+  }
+  const map: Record<string, number> = {};
+  try {
+    const file = path.join(resolveDataDir(), 'analytics.json');
+    if (fs.existsSync(file)) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+        sessions?: Record<
+          string,
+          {
+            movies?: Record<string, { views?: number; plays?: number }>;
+            pages?: Record<string, number>;
+          }
+        >;
+      };
+      const sessions = Object.values(parsed?.sessions || {});
+      for (const s of sessions) {
+        if (s?.movies && typeof s.movies === 'object') {
+          for (const [rawSlug, entry] of Object.entries(s.movies)) {
+            const slug = normalizeSlug(rawSlug);
+            if (!slug) continue;
+            const v = Math.max(0, Number(entry?.views) || 0);
+            if (v > 0) map[slug] = (map[slug] || 0) + v;
+          }
+        } else if (s?.pages && typeof s.pages === 'object') {
+          for (const [p, cnt] of Object.entries(s.pages)) {
+            if (p.startsWith('/film/')) {
+              const slug = normalizeSlug(p.slice(6).split('?')[0]);
+              if (slug) map[slug] = (map[slug] || 0) + Math.max(0, Number(cnt) || 0);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore read error
+  }
+  analyticsViewsCache = { map, fetchedAt: now };
+  return map;
+}
+
 export function getAllMovieStats(): Record<string, MovieEngagementStats> {
   const rt = getRuntime();
+  const analyticsViews = getAnalyticsMovieViewsMap();
   const commentCounts = new Map<string, number>();
   for (const c of rt.comments) {
     if (!c.hidden) {
@@ -284,11 +334,15 @@ export function getAllMovieStats(): Record<string, MovieEngagementStats> {
   }
 
   const out: Record<string, MovieEngagementStats> = {};
-  const slugs = new Set<string>([...Object.keys(rt.stats), ...commentCounts.keys()]);
+  const slugs = new Set<string>([
+    ...Object.keys(rt.stats),
+    ...Object.keys(analyticsViews),
+    ...commentCounts.keys(),
+  ]);
   for (const slug of slugs) {
     const s = rt.stats[slug];
     out[slug] = {
-      views: s?.views || 0,
+      views: Math.max(s?.views || 0, analyticsViews[slug] || 0),
       likes: s?.likes || 0,
       dislikes: s?.dislikes || 0,
       commentsCount: commentCounts.get(slug) || 0,
@@ -305,8 +359,9 @@ export function getMovieStatsForSlug(
   const rt = getRuntime();
   const s = rt.stats[slug];
   const commentsCount = rt.comments.filter((c) => !c.hidden && c.movieSlug === slug).length;
+  const analyticsViews = getAnalyticsMovieViewsMap();
   return {
-    views: s?.views || 0,
+    views: Math.max(s?.views || 0, analyticsViews[slug] || 0),
     likes: s?.likes || 0,
     dislikes: s?.dislikes || 0,
     commentsCount,

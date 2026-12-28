@@ -80,3 +80,52 @@ html[data-theme="dark"] {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+
+/* === NETFLIX THEME (optional 3rd theme; default stays ZonaFilme Dark Gold) === */
+html[data-theme="netflix"] {
+  color-scheme: dark;
+  --zf-bg: #141414;
+  --zf-surface: #181818;
+  --zf-surface-2: #222222;
+  --zf-surface-hover: #2f2f2f;
+  --zf-border: rgba(255, 255, 255, 0.11);
+  --zf-border-strong: rgba(255, 255, 255, 0.24);
+  --zf-text: #ffffff;
+  --zf-text-soft: #e5e5e5;
+  --zf-muted: #a3a3a3;
+  --zf-gold: #e50914;
+  --zf-gold-hover: #f40612;
+  --zf-gold-text: #ffffff;
+  --zf-accent-text: #e50914;
+  --zf-accent-soft: rgba(229, 9, 20, 0.18);
+  --zf-header-bg: rgba(20, 20, 20, 0.96);
+}
+
+html[data-theme="netflix"] [class*="bg-[#f5b800]"] {
+  background-color: #e50914 !important;
+  color: #ffffff !important;
+}
+html[data-theme="netflix"] [class*="hover:bg-[#ffca28]"]:hover {
+  background-color: #f40612 !important;
+}
+html[data-theme="netflix"] [class*="hover:bg-[#f5b800]"]:hover {
+  background-color: #e50914 !important;
+  color: #ffffff !important;
+}
+html[data-theme="netflix"] [class*="border-[#f5b800]"] {
+  border-color: #e50914 !important;
+}
+html[data-theme="netflix"] [class*="hover:border-[#f5b800]"]:hover {
+  border-color: #e50914 !important;
+}
+html[data-theme="netflix"] [class*="text-[#f5b800]"] {
+  color: #e50914 !important;
+}
+html[data-theme="netflix"] [class*="fill-[#f5b800]"] {
+  fill: #e50914 !important;
+}
+html[data-theme="netflix"] ::selection {
+  background-color: rgba(229, 9, 20, 0.45);
+  color: #ffffff;
+}

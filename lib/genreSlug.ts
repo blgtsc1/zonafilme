@@ -100,3 +100,41 @@ export function scoreMovieSearchMatch(
 
   return 0;
 }
+
+
+const LOWER_RO_WORDS = new Set([
+  'a', 'al', 'ale', 'ai', 'cu', 'de', 'din', 'in', 'în', 'la', 'pe', 'si', 'și', 'un', 'o', 'the', 'of', 'to', 'and',
+]);
+
+export function formatDisplayTitle(rawTitle: string, year?: number): string {
+  let clean = String(rawTitle || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+
+  // Remove duplicate trailing year (e.g., "(2026)", "[2026]", "- 2026", or bare " 2026")
+  if (year && year >= 1900 && year <= 2100) {
+    const y = String(year);
+    const reParen = new RegExp(`\\s*[\\(\\[]${y}[\\)\\]]\\s*$`);
+    const reDash = new RegExp(`\\s*[-–—]\\s*${y}\\s*$`);
+    const reSpace = new RegExp(`\\s+${y}\\s*$`);
+    clean = clean.replace(reParen, '').replace(reDash, '').replace(reSpace, '').trim();
+  }
+  // Remove any remaining duplicate trailing (19xx)/(20xx)
+  clean = clean.replace(/\s*\((?:19|20)\d{2}\)\s*$/g, '').trim();
+
+  // If entire title is lowercase (e.g., "digger", "omul cu desaga"), apply clean Title Case
+  const hasUpper = /[A-ZĂÂÎȘȚ]/.test(clean);
+  if (!hasUpper) {
+    const parts = clean.split(' ');
+    return parts
+      .map((word, idx) => {
+        if (!word) return word;
+        const lower = word.toLowerCase();
+        if (idx > 0 && LOWER_RO_WORDS.has(lower)) return lower;
+        return word.charAt(0).toUpperCase() + word.slice(1);
+      })
+      .join(' ');
+  }
+
+  // Otherwise ensure first alphabetic character is capitalized
+  return clean.replace(/^[a-zăâîșț]/, (ch) => ch.toUpperCase());
+}

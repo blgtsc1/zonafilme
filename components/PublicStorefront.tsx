@@ -12,6 +12,7 @@ import {
   Film,
   Heart,
   History,
+  MessageCircle,
   MessageSquarePlus,
   Play,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
 import type { MovieEngagementStats } from '@/lib/communityTypes';
 import {
   extractCanonicalGenres,
+  formatDisplayTitle,
   genreToSlug,
   normalizeRoText,
   scoreMovieSearchMatch,
@@ -37,6 +39,7 @@ import {
   getContinueWatchingList,
   getFavoriteSlugs,
   getWatchHistory,
+  LIBRARY_SYNCED_EVENT,
   removeWatchProgress,
   type WatchProgressItem,
 } from '@/lib/userLibrary';
@@ -53,6 +56,7 @@ const MOVIES_PER_PAGE = 24;
 interface PublicStorefrontProps {
   initialMovies?: Movie[];
   initialLiveStats?: LiveStatsSnapshot;
+  initialStatsMap?: Record<string, MovieEngagementStats>;
   initialView?: ViewMode;
   initialGenre?: string;
   initialQuery?: string;
@@ -66,6 +70,7 @@ function cleanSynopsis(text: string): string {
 function PublicStorefrontInner({
   initialMovies,
   initialLiveStats,
+  initialStatsMap,
   initialView = 'all',
   initialGenre = 'Toate',
   initialQuery = '',
@@ -74,9 +79,11 @@ function PublicStorefrontInner({
   const searchParams = useSearchParams();
   const hasInitialMovies = Array.isArray(initialMovies) && initialMovies.length > 0;
 
-  const [movies, setMovies] = useState<Movie[]>(initialMovies ?? []);
+  const [movies, setMovies] = useState<Movie[]>(() =>
+    (initialMovies ?? []).map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) }))
+  );
   const [customCategories, setCustomCategories] = useState<string[]>([]);
-  const [statsMap, setStatsMap] = useState<Record<string, MovieEngagementStats>>({});
+  const [statsMap, setStatsMap] = useState<Record<string, MovieEngagementStats>>(initialStatsMap ?? {});
   const [loading, setLoading] = useState(!hasInitialMovies);
   const [error, setError] = useState<string | null>(null);
 
@@ -195,17 +202,33 @@ function PublicStorefrontInner({
       })
       .catch(() => undefined);
 
-    fetch('/api/movies/stats', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { stats?: Record<string, MovieEngagementStats> } | null) => {
-        if (active && data?.stats) {
-          setStatsMap(data.stats);
-        }
-      })
-      .catch(() => undefined);
+    const refreshStats = () => {
+      fetch('/api/movies/stats', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { stats?: Record<string, MovieEngagementStats> } | null) => {
+          if (active && data?.stats) {
+            setStatsMap(data.stats);
+          }
+        })
+        .catch(() => undefined);
+    };
+    refreshStats();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshStats();
+    };
+    const onLibSynced = () => {
+      setFavoriteSlugs(getFavoriteSlugs());
+      setHistorySlugs(getWatchHistory().map((h) => h.slug));
+      setContinueList(getContinueWatchingList());
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener(LIBRARY_SYNCED_EVENT, onLibSynced);
 
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener(LIBRARY_SYNCED_EVENT, onLibSynced);
     };
   }, [hasInitialMovies]);
 
@@ -530,6 +553,13 @@ function PublicStorefrontInner({
               >
                 <Tv className="w-3.5 h-3.5 shrink-0" />
                 Seriale
+              </Link>
+              <Link
+                href="/chat"
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium border transition-colors whitespace-nowrap shrink-0 bg-[var(--zf-surface)] text-[var(--zf-text-soft)] border-[var(--zf-border)] hover:border-[#f5b800]/60"
+              >
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                Chat
               </Link>
               {populatedGenres.map((genre) => {
                 const isSelected =

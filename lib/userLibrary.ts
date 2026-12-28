@@ -7,7 +7,19 @@ const HISTORY_KEY = 'zf_history';
 const PROGRESS_KEY = 'zf_watch_progress_v1';
 const COMMENTER_KEY = 'zf_commenter';
 
+export type SiteTheme = 'dark' | 'netflix' | 'light';
 export const THEME_CHANGE_EVENT = 'zf:theme-change';
+export const LIBRARY_CHANGED_EVENT = 'zf:library-changed';
+export const LIBRARY_SYNCED_EVENT = 'zf:library-synced';
+
+function emitLibraryChanged(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(LIBRARY_CHANGED_EVENT));
+  } catch {
+    // ignore
+  }
+}
 
 export interface HistoryItem {
   slug: string;
@@ -39,17 +51,18 @@ export function getVisitorId(): string {
   }
 }
 
-export function getStoredTheme(): 'dark' | 'light' {
+export function getStoredTheme(): SiteTheme {
   if (typeof window === 'undefined') return 'dark';
   try {
     const val = localStorage.getItem(THEME_KEY);
-    return val === 'light' ? 'light' : 'dark';
+    if (val === 'light' || val === 'netflix' || val === 'dark') return val;
+    return 'dark';
   } catch {
     return 'dark';
   }
 }
 
-export function applyTheme(theme: 'dark' | 'light'): void {
+export function applyTheme(theme: SiteTheme): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.dataset.theme = theme;
@@ -67,6 +80,21 @@ export function applyTheme(theme: 'dark' | 'light'): void {
   }
   try {
     window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: theme }));
+  } catch {
+    // ignore
+  }
+}
+
+export function replaceLocalLibrary(data: {
+  favorites: string[];
+  history: HistoryItem[];
+  progress: WatchProgressItem[];
+}): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(data.favorites || []));
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(data.history || []));
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(data.progress || []));
   } catch {
     // ignore
   }
@@ -96,6 +124,7 @@ export function toggleFavoriteSlug(slug: string): { isFavorite: boolean; list: s
   } catch {
     // ignore
   }
+  emitLibraryChanged();
   return { isFavorite: !exists, list: next };
 }
 
@@ -122,6 +151,7 @@ export function recordWatchHistory(slug: string): void {
   const next: HistoryItem[] = [{ slug: key, viewedAt: Date.now() }, ...current].slice(0, 60);
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+    emitLibraryChanged();
   } catch {
     // ignore
   }
@@ -185,6 +215,7 @@ export function saveWatchProgress(slug: string, currentTime: number, duration: n
 
   try {
     localStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
+    emitLibraryChanged();
   } catch {
     // ignore
   }
@@ -196,6 +227,7 @@ export function removeWatchProgress(slug: string): WatchProgressItem[] {
   const next = getContinueWatchingList().filter((item) => item.slug !== key);
   try {
     localStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
+    emitLibraryChanged();
   } catch {
     // ignore
   }

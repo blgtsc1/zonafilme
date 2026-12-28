@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { scoreMovieSearchMatch } from '@/lib/genreSlug';
+import { formatDisplayTitle, scoreMovieSearchMatch } from '@/lib/genreSlug';
 import { listPublishedSeries } from '@/lib/seriesStore';
 import { checkRateLimit, extractClientIp } from '@/lib/serverAuth';
 import { fetchPublicCatalogServer } from '@/lib/serverCatalog';
@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
         kind: 'movie' as const,
         slug: m.slug,
         href: `/film/${encodeURIComponent(m.slug)}`,
-        title: m.title,
+        title: formatDisplayTitle(m.title, m.year),
         year: m.year,
         rating: m.rating,
         posterUrl: m.posterUrl,
@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
         kind: 'series' as const,
         slug: s.slug,
         href: `/seriale/${encodeURIComponent(s.slug)}`,
-        title: s.title,
+        title: formatDisplayTitle(s.title, s.year),
         year: s.year,
         rating: s.rating,
         posterUrl: s.posterUrl,

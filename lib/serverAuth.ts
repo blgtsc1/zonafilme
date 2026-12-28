@@ -147,6 +147,115 @@ export interface AdminAuthResult {
   error?: string;
 }
 
+export interface VerifiedFirebaseUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoUrl: string;
+  emailVerified: boolean;
+  isAdmin: boolean;
+}
+
+const verifiedUserCache = new Map<string, { user: VerifiedFirebaseUser; expiresAt: number }>();
+
+export async function verifyFirebaseUser(req: NextRequest): Promise<VerifiedFirebaseUser | null> {
+  const authHeader = (req.headers.get('authorization') || '').trim();
+  if (!authHeader.toLowerCase().startsWith('bearer ')) return null;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length < 40) return null;
+
+  const cacheKey = tokenCacheKey(idToken);
+  const cached = verifiedUserCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.user;
+  }
+
+  const apiKey = (
+    process.env.FIREBASE_WEB_API_KEY ||
+    process.env.NEXT_PUBLIC_FIREBASE_API_KEY ||
+    ''
+  ).trim();
+  if (!apiKey) return null;
+
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8_000),
+      }
+    );
+    if (!lookupRes.ok) return null;
+
+    const payload = (await lookupRes.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        displayName?: string;
+        photoUrl?: string;
+        emailVerified?: boolean;
+      }>;
+    };
+    const u = payload.users?.[0];
+    if (!u?.localId) return null;
+
+    const uid = u.localId;
+    const email = (u.email || '').trim().toLowerCase();
+    const emailVerified = Boolean(u.emailVerified);
+    const configuredAdminEmail = (
+      process.env.ADMIN_EMAIL ||
+      process.env.NEXT_PUBLIC_ADMIN_EMAIL ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    const configuredAdminUid = (
+      process.env.ADMIN_UID ||
+      process.env.NEXT_PUBLIC_ADMIN_UID ||
+      ''
+    ).trim();
+
+    let isAdmin = false;
+    if (emailVerified) {
+      if (configuredAdminUid && uid === configuredAdminUid) {
+        isAdmin = true;
+      } else if (configuredAdminEmail && email === configuredAdminEmail) {
+        isAdmin = true;
+      } else {
+        const projectId = (
+          process.env.FIREBASE_PROJECT_ID ||
+          process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+          ''
+        ).trim();
+        const databaseId = (
+          process.env.FIREBASE_DATABASE_ID ||
+          process.env.NEXT_PUBLIC_FIREBASE_DATABASE_ID ||
+          '(default)'
+        ).trim();
+        isAdmin = await checkFirestoreAdminDoc(uid, idToken, projectId, databaseId);
+      }
+    }
+
+    const userObj: VerifiedFirebaseUser = {
+      uid,
+      email,
+      displayName: String(u.displayName || '').trim(),
+      photoUrl: String(u.photoUrl || '').trim(),
+      emailVerified,
+      isAdmin,
+    };
+
+    if (verifiedUserCache.size > 500) verifiedUserCache.clear();
+    verifiedUserCache.set(cacheKey, { user: userObj, expiresAt: Date.now() + TOKEN_CACHE_TTL_MS });
+    return userObj;
+  } catch {
+    return null;
+  }
+}
+
 export async function requireAdminOrSecret(req: NextRequest): Promise<AdminAuthResult> {
   if (isValidAdminSecret(req)) {
     return { authorized: true, status: 200, via: 'secret' };

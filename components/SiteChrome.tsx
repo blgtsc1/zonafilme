@@ -5,23 +5,47 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   BarChart2,
+  Bell,
+  BellOff,
+  Check,
+  Copy,
   Heart,
   History,
   Home,
   LayoutGrid,
   Loader2,
+  LogOut,
+  MessageCircle,
   MessageSquarePlus,
   Moon,
+  Palette,
   Search,
+  Share2,
+  Shield,
   Star,
   Sun,
   Tv,
   User,
   X,
 } from 'lucide-react';
-import { applyTheme, getStoredTheme, THEME_CHANGE_EVENT } from '@/lib/userLibrary';
+import {
+  applyTheme,
+  getStoredTheme,
+  type SiteTheme,
+  THEME_CHANGE_EVENT,
+} from '@/lib/userLibrary';
+import { useUserAuth } from './UserAuthProvider';
 
-export type BottomNavTab = 'home' | 'series' | 'genres' | 'top' | 'favorites' | 'history' | 'request' | 'none';
+export type BottomNavTab =
+  | 'home'
+  | 'series'
+  | 'chat'
+  | 'genres'
+  | 'top'
+  | 'favorites'
+  | 'history'
+  | 'request'
+  | 'none';
 
 interface SearchSuggestion {
   kind?: 'movie' | 'series';
@@ -41,6 +65,69 @@ interface SiteHeaderProps {
   onSearchChange?: (value: string) => void;
   onResetHome?: () => void;
   activeNav?: BottomNavTab;
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const buffer = new ArrayBuffer(raw.length);
+  const out = new Uint8Array(buffer);
+  for (let i = 0; i < raw.length; i += 1) {
+    out[i] = raw.charCodeAt(i);
+  }
+  return out;
+}
+
+async function subscribeBrowserPush(): Promise<'subscribed' | 'denied' | 'unsupported' | 'error'> {
+  if (
+    typeof window === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
+    return 'unsupported';
+  }
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') return 'denied';
+    const annRes = await fetch('/api/announcements', { cache: 'no-store' });
+    const annData = (await annRes.json()) as { vapidPublicKey?: string };
+    if (!annData.vapidPublicKey) return 'error';
+
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(annData.vapidPublicKey),
+    });
+    const saveRes = await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription: sub.toJSON() }),
+    });
+    return saveRes.ok ? 'subscribed' : 'error';
+  } catch {
+    return 'error';
+  }
+}
+
+async function unsubscribeBrowserPush(): Promise<boolean> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return false;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+    const sub = await reg?.pushManager.getSubscription();
+    if (sub) {
+      await fetch('/api/push/subscribe', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: sub.endpoint }),
+      });
+      await sub.unsubscribe();
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function BrandMark({ compact = false }: { compact?: boolean }) {
@@ -66,6 +153,32 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
   );
 }
 
+const THEME_OPTIONS: Array<{
+  id: SiteTheme;
+  label: string;
+  desc: string;
+  swatch: string;
+}> = [
+  {
+    id: 'dark',
+    label: 'ZonaFilme',
+    desc: 'Principal · Dark & Auriu',
+    swatch: 'bg-[#f5b800]',
+  },
+  {
+    id: 'netflix',
+    label: 'Netflix',
+    desc: 'Negru Cinema & Roșu',
+    swatch: 'bg-[#e50914]',
+  },
+  {
+    id: 'light',
+    label: 'Luminos',
+    desc: 'Mod zi (Light)',
+    swatch: 'bg-white border border-slate-400',
+  },
+];
+
 export function SiteHeader({
   searchQuery,
   onSearchChange,
@@ -73,28 +186,44 @@ export function SiteHeader({
   activeNav,
 }: SiteHeaderProps) {
   const router = useRouter();
+  const { user, isAdmin, openAuthModal, signOutUser } = useUserAuth();
   const [searchOpen, setSearchOpen] = useState(Boolean(searchQuery));
   const [localSearch, setLocalSearch] = useState(searchQuery || '');
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setTheme] = useState<SiteTheme>('dark');
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
   const [suggestLoading, setSuggestLoading] = useState(false);
   const [suggestOpen, setSuggestOpen] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const themeWrapRef = useRef<HTMLDivElement | null>(null);
+  const accountWrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const syncTheme = () => setTheme(getStoredTheme());
     const id = window.requestAnimationFrame(syncTheme);
     const onThemeChange = (e: Event) => {
-      const detail = (e as CustomEvent<'dark' | 'light'>).detail;
-      if (detail === 'light' || detail === 'dark') {
+      const detail = (e as CustomEvent<SiteTheme>).detail;
+      if (detail === 'light' || detail === 'netflix' || detail === 'dark') {
         setTheme(detail);
       } else {
         setTheme(getStoredTheme());
       }
     };
     window.addEventListener(THEME_CHANGE_EVENT, onThemeChange);
+
+    if ('serviceWorker' in navigator && 'PushManager' in window) {
+      navigator.serviceWorker
+        .getRegistration('/sw.js')
+        .then((reg) => reg?.pushManager.getSubscription())
+        .then((sub) => setPushSubscribed(Boolean(sub)))
+        .catch(() => undefined);
+    }
+
     return () => {
       window.cancelAnimationFrame(id);
       window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
@@ -102,14 +231,11 @@ export function SiteHeader({
   }, []);
 
   useEffect(() => {
-    if (searchOpen) {
-      inputRef.current?.focus();
-    }
+    if (searchOpen) inputRef.current?.focus();
   }, [searchOpen]);
 
   const effectiveQuery = onSearchChange ? searchQuery ?? '' : localSearch;
 
-  // Debounced auto-suggest search
   useEffect(() => {
     const q = effectiveQuery.trim();
     if (!searchOpen || q.length < 2) {
@@ -132,13 +258,9 @@ export function SiteHeader({
             setSuggestOpen(true);
           }
         })
-        .catch(() => {
-          // ignore abort
-        })
+        .catch(() => undefined)
         .finally(() => {
-          if (!controller.signal.aborted) {
-            setSuggestLoading(false);
-          }
+          if (!controller.signal.aborted) setSuggestLoading(false);
         });
     }, 180);
 
@@ -148,16 +270,24 @@ export function SiteHeader({
     };
   }, [effectiveQuery, searchOpen]);
 
-  // Close suggestions when clicking outside or pressing Escape
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
-      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (searchWrapRef.current && !searchWrapRef.current.contains(target)) {
         setSuggestOpen(false);
+      }
+      if (themeWrapRef.current && !themeWrapRef.current.contains(target)) {
+        setThemeMenuOpen(false);
+      }
+      if (accountWrapRef.current && !accountWrapRef.current.contains(target)) {
+        setAccountMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSuggestOpen(false);
+        setThemeMenuOpen(false);
+        setAccountMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -168,10 +298,25 @@ export function SiteHeader({
     };
   }, []);
 
-  const handleToggleTheme = () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
+  const handleSelectTheme = (next: SiteTheme) => {
     setTheme(next);
     applyTheme(next);
+    setThemeMenuOpen(false);
+  };
+
+  const handleTogglePush = async () => {
+    setPushBusy(true);
+    try {
+      if (pushSubscribed) {
+        const ok = await unsubscribeBrowserPush();
+        if (ok) setPushSubscribed(false);
+      } else {
+        const result = await subscribeBrowserPush();
+        if (result === 'subscribed') setPushSubscribed(true);
+      }
+    } finally {
+      setPushBusy(false);
+    }
   };
 
   const handleSearchInput = (val: string) => {
@@ -180,11 +325,7 @@ export function SiteHeader({
     } else {
       setLocalSearch(val);
     }
-    if (val.trim().length >= 2) {
-      setSuggestOpen(true);
-    } else {
-      setSuggestOpen(false);
-    }
+    setSuggestOpen(val.trim().length >= 2);
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -197,10 +338,13 @@ export function SiteHeader({
     }
   };
 
+  const userInitial = user
+    ? (user.displayName || user.email || 'U').slice(0, 1).toUpperCase()
+    : '';
+
   return (
     <header className="sticky top-0 z-40 border-b border-[var(--zf-border)] bg-[var(--zf-header-bg)] backdrop-blur-md">
       <div className="max-w-[1280px] mx-auto h-14 sm:h-16 px-3 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-3">
-        {/* Brand Wordmark */}
         {onResetHome ? (
           <button
             type="button"
@@ -221,7 +365,7 @@ export function SiteHeader({
         {/* Desktop quick links */}
         <nav
           aria-label="Navigare principală"
-          className="hidden lg:flex items-center gap-6 text-sm font-medium text-[var(--zf-muted)]"
+          className="hidden lg:flex items-center gap-5 text-sm font-medium text-[var(--zf-muted)]"
         >
           <Link
             href="/"
@@ -245,6 +389,15 @@ export function SiteHeader({
           >
             <Tv className="w-4 h-4" />
             Seriale
+          </Link>
+          <Link
+            href="/chat"
+            className={`inline-flex items-center gap-1.5 transition-colors hover:text-[var(--zf-accent-text)] ${
+              activeNav === 'chat' ? 'text-[var(--zf-accent-text)] font-semibold' : ''
+            }`}
+          >
+            <MessageCircle className="w-4 h-4" />
+            Chat
           </Link>
           <Link
             href="/#genuri"
@@ -285,11 +438,11 @@ export function SiteHeader({
             }`}
           >
             <MessageSquarePlus className="w-4 h-4" />
-            Cere un film
+            Cere
           </Link>
         </nav>
 
-        {/* Right utility actions (sized cleanly to never overflow 360px+ viewports) */}
+        {/* Right utility actions */}
         <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
           <Link
             href="/cere-film"
@@ -317,28 +470,147 @@ export function SiteHeader({
             <Search className="w-[18px] h-[18px]" />
           </button>
 
-          <Link
-            href="/admin"
-            aria-label="Panou Admin / Cont"
-            title="Panou Admin / Cont"
-            className="w-10 h-10 inline-flex items-center justify-center rounded-full text-[var(--zf-text-soft)] hover:text-[var(--zf-accent-text)] hover:bg-[var(--zf-surface-2)] transition-colors shrink-0"
-          >
-            <User className="w-[18px] h-[18px]" />
-          </Link>
+          {/* Account Menu / Sign In (Admin link hidden from public!) */}
+          <div ref={accountWrapRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (!user) {
+                  openAuthModal('login');
+                } else {
+                  setAccountMenuOpen((v) => !v);
+                  setThemeMenuOpen(false);
+                }
+              }}
+              aria-label={user ? 'Contul meu' : 'Conectare sau cont nou'}
+              title={user ? user.displayName || user.email || 'Contul meu' : 'Conectare / Cont nou'}
+              className={`w-10 h-10 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer shrink-0 ${
+                user
+                  ? 'bg-[#f5b800] text-[#111318] font-extrabold text-sm'
+                  : 'text-[var(--zf-text-soft)] hover:text-[var(--zf-accent-text)] hover:bg-[var(--zf-surface-2)]'
+              }`}
+            >
+              {user ? userInitial : <User className="w-[18px] h-[18px]" />}
+            </button>
 
-          <button
-            type="button"
-            onClick={handleToggleTheme}
-            aria-label={theme === 'dark' ? 'Comută la tema deschisă' : 'Comută la tema întunecată'}
-            title={theme === 'dark' ? 'Tema deschisă' : 'Tema întunecată'}
-            className="w-10 h-10 inline-flex items-center justify-center rounded-full text-[var(--zf-text-soft)] hover:text-[var(--zf-accent-text)] hover:bg-[var(--zf-surface-2)] transition-colors cursor-pointer shrink-0"
-          >
-            {theme === 'dark' ? (
-              <Sun className="w-[18px] h-[18px]" />
-            ) : (
-              <Moon className="w-[18px] h-[18px]" />
+            {user && accountMenuOpen && (
+              <div className="absolute right-0 mt-2 w-60 rounded-2xl border border-[var(--zf-border-strong)] bg-[var(--zf-surface)] shadow-2xl p-2 z-50 space-y-1">
+                <div className="px-3 py-2 border-b border-[var(--zf-border)]">
+                  <p className="text-sm font-bold text-[var(--zf-text)] truncate">
+                    {user.displayName || 'Utilizator ZonaFilme'}
+                  </p>
+                  <p className="text-[11px] text-[var(--zf-muted)] truncate">{user.email}</p>
+                </div>
+
+                <Link
+                  href="/?view=favorites"
+                  onClick={() => setAccountMenuOpen(false)}
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--zf-text-soft)] hover:bg-[var(--zf-surface-2)]"
+                >
+                  <Heart className="w-4 h-4 text-[var(--zf-accent-text)]" />
+                  Favoritele mele (sincronizate)
+                </Link>
+                <Link
+                  href="/?view=history"
+                  onClick={() => setAccountMenuOpen(false)}
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--zf-text-soft)] hover:bg-[var(--zf-surface-2)]"
+                >
+                  <History className="w-4 h-4" />
+                  Istoric & Reluare
+                </Link>
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={() => void handleTogglePush()}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--zf-text-soft)] hover:bg-[var(--zf-surface-2)] cursor-pointer text-left"
+                >
+                  {pushSubscribed ? (
+                    <BellOff className="w-4 h-4 text-[var(--zf-muted)]" />
+                  ) : (
+                    <Bell className="w-4 h-4 text-[var(--zf-accent-text)]" />
+                  )}
+                  {pushSubscribed ? 'Dezactivează notificări' : 'Activează notificări Push'}
+                </button>
+
+                {isAdmin && (
+                  <Link
+                    href="/admin"
+                    onClick={() => setAccountMenuOpen(false)}
+                    className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-400 hover:bg-rose-500/10"
+                  >
+                    <Shield className="w-4 h-4" />
+                    Administrare
+                  </Link>
+                )}
+
+                <div className="pt-1 border-t border-[var(--zf-border)]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      void signOutUser();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--zf-muted)] hover:text-[var(--zf-text)] hover:bg-[var(--zf-surface-2)] cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Deconectare
+                  </button>
+                </div>
+              </div>
             )}
-          </button>
+          </div>
+
+          {/* 3-Theme Switcher Popover */}
+          <div ref={themeWrapRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setThemeMenuOpen((v) => !v);
+                setAccountMenuOpen(false);
+              }}
+              aria-label="Alege tema site-ului"
+              title="Schimbă tema (ZonaFilme / Netflix / Luminos)"
+              className="w-10 h-10 inline-flex items-center justify-center rounded-full text-[var(--zf-text-soft)] hover:text-[var(--zf-accent-text)] hover:bg-[var(--zf-surface-2)] transition-colors cursor-pointer shrink-0"
+            >
+              {theme === 'light' ? (
+                <Moon className="w-[18px] h-[18px]" />
+              ) : theme === 'netflix' ? (
+                <Palette className="w-[18px] h-[18px] text-[#e50914]" />
+              ) : (
+                <Sun className="w-[18px] h-[18px]" />
+              )}
+            </button>
+
+            {themeMenuOpen && (
+              <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-[var(--zf-border-strong)] bg-[var(--zf-surface)] shadow-2xl p-1.5 z-50 space-y-0.5">
+                <p className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--zf-muted)]">
+                  Alege tema
+                </p>
+                {THEME_OPTIONS.map((opt) => {
+                  const selected = theme === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSelectTheme(opt.id)}
+                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--zf-accent-soft)] text-[var(--zf-text)]'
+                          : 'hover:bg-[var(--zf-surface-2)] text-[var(--zf-text-soft)]'
+                      }`}
+                    >
+                      <span className={`w-4 h-4 rounded-full shrink-0 ${opt.swatch}`} />
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-xs font-bold">{opt.label}</span>
+                        <span className="block text-[10px] text-[var(--zf-muted)]">{opt.desc}</span>
+                      </span>
+                      {selected && <Check className="w-3.5 h-3.5 text-[var(--zf-accent-text)] shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -392,7 +664,6 @@ export function SiteHeader({
             )}
           </form>
 
-          {/* Auto-suggest dropdown */}
           {suggestOpen && effectiveQuery.trim().length >= 2 && (
             <div className="max-w-[1280px] mx-auto px-3 sm:px-6 pb-2">
               <div className="rounded-xl border border-[var(--zf-border-strong)] bg-[var(--zf-surface)] shadow-2xl overflow-hidden">
@@ -445,7 +716,10 @@ export function SiteHeader({
                           <div className="flex items-center gap-1.5 shrink-0">
                             {item.kind === 'series' && (
                               <span className="px-1.5 py-0.5 rounded bg-[var(--zf-accent-soft)] border border-[#f5b800]/40 text-[var(--zf-accent-text)] text-[10px] font-bold">
-                                SERIAL{typeof item.episodeCount === 'number' ? ` · ${item.episodeCount} EP` : ''}
+                                SERIAL
+                                {typeof item.episodeCount === 'number'
+                                  ? ` · ${item.episodeCount} EP`
+                                  : ''}
                               </span>
                             )}
                             {item.hasSubtitle && (
@@ -540,17 +814,122 @@ export function BottomNav({ activeTab = 'home', onSelectTab }: BottomNavProps) {
 }
 
 export function SiteFooter() {
+  const [copied, setCopied] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushStatus, setPushStatus] = useState<string>('');
+
+  useEffect(() => {
+    if ('serviceWorker' in navigator && 'PushManager' in window) {
+      navigator.serviceWorker
+        .getRegistration('/sw.js')
+        .then((reg) => reg?.pushManager.getSubscription())
+        .then((sub) => setPushSubscribed(Boolean(sub)))
+        .catch(() => undefined);
+    }
+  }, []);
+
+  const shareUrl = 'https://zonafilme.com';
+  const shareText = 'Descoperă filme și seriale online subtitrate în română pe ZonaFilme.com!';
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleFooterPush = async () => {
+    setPushStatus('');
+    if (pushSubscribed) {
+      const ok = await unsubscribeBrowserPush();
+      if (ok) {
+        setPushSubscribed(false);
+        setPushStatus('Dezactivat.');
+      }
+      return;
+    }
+    const res = await subscribeBrowserPush();
+    if (res === 'subscribed') {
+      setPushSubscribed(true);
+      setPushStatus('Notificări activate!');
+    } else if (res === 'denied') {
+      setPushStatus('Blocate din browser.');
+    } else if (res === 'unsupported') {
+      setPushStatus('Nesuportat pe acest device.');
+    } else {
+      setPushStatus('Nu s-au putut activa.');
+    }
+  };
+
   return (
     <footer className="border-t border-[var(--zf-border)] bg-[var(--zf-surface)] mt-14 pb-24 lg:pb-10 pt-10">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 space-y-8">
+        {/* Discreet Share & Push Strip (replaces intrusive entry popup) */}
+        <div className="rounded-2xl border border-[var(--zf-border)] bg-[var(--zf-surface-2)]/60 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <Share2 className="w-4 h-4 text-[var(--zf-accent-text)] shrink-0" />
+            <p className="text-xs sm:text-sm font-medium text-[var(--zf-text-soft)]">
+              Îți place ZonaFilme? Distribuie site-ul prietenilor:
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-[#1877F2]/15 hover:bg-[#1877F2]/25 border border-[#1877F2]/30 text-xs font-semibold text-[#5ea1ff]"
+            >
+              Facebook
+            </a>
+            <a
+              href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`${shareText} ${shareUrl}`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-[#25D366]/15 hover:bg-[#25D366]/25 border border-[#25D366]/30 text-xs font-semibold text-emerald-500"
+            >
+              WhatsApp
+            </a>
+            <a
+              href={`https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareText)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-xs font-semibold text-sky-400"
+            >
+              Telegram
+            </a>
+            <button
+              type="button"
+              onClick={() => void handleCopyLink()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--zf-surface)] border border-[var(--zf-border)] hover:border-[#f5b800]/60 text-xs font-semibold text-[var(--zf-text)] cursor-pointer"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? 'Copiat!' : 'Copiază link'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleFooterPush()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--zf-accent-soft)] border border-[#f5b800]/40 text-xs font-bold text-[var(--zf-accent-text)] cursor-pointer"
+            >
+              {pushSubscribed ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+              {pushSubscribed ? 'Oprește alertele' : 'Alerte filme noi'}
+            </button>
+            {pushStatus && (
+              <span className="text-[11px] text-[var(--zf-muted)]">{pushStatus}</span>
+            )}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
           <div className="space-y-3">
             <Link href="/" className="inline-block">
               <BrandMark />
             </Link>
             <p className="text-xs sm:text-sm text-[var(--zf-muted)] leading-relaxed max-w-sm">
-              Portal modern de filme online organizate pe genuri, cu filtrare după an și notă IMDb,
-              comentarii ale vizitatorilor, cereri de filme și player HLS cu subtitrări în română.
+              Portal modern de filme și seriale online organizate pe genuri, cu filtrare rapidă,
+              conturi sincronizate, chat live și player HLS cu subtitrări în română.
             </p>
           </div>
 
@@ -570,6 +949,11 @@ export function SiteFooter() {
                 </Link>
               </li>
               <li>
+                <Link href="/chat" className="hover:text-[var(--zf-accent-text)] transition-colors">
+                  Chat
+                </Link>
+              </li>
+              <li>
                 <Link href="/cere-film" className="hover:text-[var(--zf-accent-text)] transition-colors">
                   Cere un film
                 </Link>
@@ -584,67 +968,51 @@ export function SiteFooter() {
                   Istoric
                 </Link>
               </li>
-              <li>
-                <Link href="/admin" className="hover:text-[var(--zf-accent-text)] transition-colors">
-                  Panou Admin
-                </Link>
-              </li>
             </ul>
           </div>
 
           <div className="space-y-2.5">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--zf-text)]">
-              Resurse & Open-Source
+              Informații & Legal
             </h3>
-            <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs sm:text-sm text-[var(--zf-muted)]">
-              <a href="/llms.txt" className="hover:text-[var(--zf-accent-text)] transition-colors">
-                llms.txt
-              </a>
-              <a href="/rss.xml" className="hover:text-[var(--zf-accent-text)] transition-colors">
-                RSS
-              </a>
-              <a href="/sitemap.xml" className="hover:text-[var(--zf-accent-text)] transition-colors">
-                Sitemap
-              </a>
-              <a
-                href="https://github.com/blgtsc1/zonafilme"
-                target="_blank"
-                rel="me noopener noreferrer"
-                className="hover:text-[var(--zf-accent-text)] transition-colors"
-              >
-                GitHub
-              </a>
-              <a
-                href="https://huggingface.co/zonafilme"
-                target="_blank"
-                rel="me noopener noreferrer"
-                className="hover:text-[var(--zf-accent-text)] transition-colors"
-              >
-                Hugging Face
-              </a>
-              <a
-                href="https://huggingface.co/spaces/zonafilme/zonafilme"
-                target="_blank"
-                rel="me noopener noreferrer"
-                className="hover:text-[var(--zf-accent-text)] transition-colors"
-              >
-                HF Space
-              </a>
-              <a
-                href="https://deepwiki.com/blgtsc1/zonafilme"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:text-[var(--zf-accent-text)] transition-colors"
-              >
-                DeepWiki
-              </a>
-            </div>
+            <ul className="grid grid-cols-2 gap-y-2 gap-x-4 text-xs sm:text-sm text-[var(--zf-muted)]">
+              <li>
+                <Link href="/contact" className="hover:text-[var(--zf-accent-text)] transition-colors">
+                  Contact
+                </Link>
+              </li>
+              <li>
+                <Link href="/dmca" className="hover:text-[var(--zf-accent-text)] transition-colors">
+                  DMCA
+                </Link>
+              </li>
+              <li>
+                <Link href="/confidentialitate" className="hover:text-[var(--zf-accent-text)] transition-colors">
+                  Confidențialitate
+                </Link>
+              </li>
+              <li>
+                <a href="/sitemap.xml" className="hover:text-[var(--zf-accent-text)] transition-colors">
+                  Sitemap
+                </a>
+              </li>
+              <li>
+                <a href="/rss.xml" className="hover:text-[var(--zf-accent-text)] transition-colors">
+                  RSS
+                </a>
+              </li>
+              <li>
+                <a href="/llms.txt" className="hover:text-[var(--zf-accent-text)] transition-colors">
+                  llms.txt
+                </a>
+              </li>
+            </ul>
           </div>
         </div>
 
         <div className="pt-5 border-t border-[var(--zf-border)] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--zf-muted)]">
-          <p>© {new Date().getFullYear()} ZonaFilme.com — Licență MIT.</p>
-          <p>Proiect web open-source · Catalog filme & player HLS</p>
+          <p>© {new Date().getFullYear()} ZonaFilme.com — Toate drepturile rezervate.</p>
+          <p>Filme & seriale online · Player HLS rapid</p>
         </div>
       </div>
     </footer>

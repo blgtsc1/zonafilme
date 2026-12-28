@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { PublicStorefront } from '@/components/PublicStorefront';
 import { listCustomCategories } from '@/lib/categoryStore';
 import { genreToSlug, slugToGenre } from '@/lib/genreSlug';
+import { getAllMovieStats } from '@/lib/communityStore';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
 import { MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
 import {
@@ -145,6 +146,7 @@ export default async function GenrePage({ params }: GenrePageProps) {
       <PublicStorefront
         initialMovies={movies.map(toClientMovie)}
         initialLiveStats={getLiveStatsSnapshot()}
+        initialStatsMap={getAllMovieStats()}
         initialGenre={genreName}
         isGenrePage
       />

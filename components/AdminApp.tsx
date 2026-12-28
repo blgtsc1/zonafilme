@@ -6,7 +6,10 @@ import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   ArrowLeft,
   BarChart3,
+  Bell,
   ExternalLink,
+  Mail,
+  MessagesSquare,
   Film,
   Flag,
   LayoutList,
@@ -37,6 +40,9 @@ import { AdminCategoriesPanel } from './AdminCategoriesPanel';
 import { AdminCommentsPanel } from './AdminCommentsPanel';
 import { AdminReportsPanel } from './AdminReportsPanel';
 import { AdminRequestsPanel } from './AdminRequestsPanel';
+import { AdminAnnouncementsPanel } from './AdminAnnouncementsPanel';
+import { AdminChatPanel } from './AdminChatPanel';
+import { AdminContactPanel } from './AdminContactPanel';
 import { AdminSeriesPanel } from './AdminSeriesPanel';
 import { AdminTmdbEnricherModal } from './AdminTmdbEnricherModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
@@ -47,7 +53,7 @@ import { MovieForm, type MovieSubmitSubtitleOptions } from './MovieForm';
 import { readFileAsBase64, SubtitleManagerModal } from './SubtitleManagerModal';
 import { ToastNotification, type ToastMessage } from './ToastNotification';
 
-type ActiveView = 'dashboard' | 'series' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
+type ActiveView = 'dashboard' | 'series' | 'announcements' | 'chat' | 'contact' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
 type AdminStatus = 'idle' | 'checking' | 'authorized' | 'denied';
 
 function extractFriendlyError(err: unknown, fallback: string): string {
@@ -86,6 +92,7 @@ function AdminAppInner() {
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [openReportsCount, setOpenReportsCount] = useState(0);
   const [seriesCount, setSeriesCount] = useState(0);
+  const [unreadContactCount, setUnreadContactCount] = useState(0);
   const [showTmdbEnricher, setShowTmdbEnricher] = useState(false);
   const [subtitleMovie, setSubtitleMovie] = useState<Movie | null>(null);
   const [moviesLoading, setMoviesLoading] = useState(false);
@@ -285,6 +292,21 @@ function AdminAppInner() {
             firebaseUser
               .getIdToken()
               .then((token) =>
+                fetch('/api/admin/contact', {
+                  headers: { Authorization: `Bearer ${token}` },
+                  cache: 'no-store',
+                })
+              )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d: { unreadCount?: number } | null) => {
+                if (active && typeof d?.unreadCount === 'number') {
+                  setUnreadContactCount(d.unreadCount);
+                }
+              })
+              .catch(() => undefined);
+            firebaseUser
+              .getIdToken()
+              .then((token) =>
                 fetch('/api/admin/series', {
                   headers: { Authorization: `Bearer ${token}` },
                   cache: 'no-store',
@@ -361,6 +383,27 @@ function AdminAppInner() {
 
   const openAnalytics = () => {
     setView('analytics');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openAnnouncements = () => {
+    setView('announcements');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openChatMod = () => {
+    setView('chat');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openContactInbox = () => {
+    setView('contact');
     setEditingMovie(null);
     setFormServerError(null);
     setMobileMenuOpen(false);
@@ -567,6 +610,12 @@ function AdminAppInner() {
       ? 'Catalog filme'
       : view === 'series'
         ? 'Seriale & Episoade'
+      : view === 'announcements'
+        ? 'Anunțuri & Push'
+      : view === 'chat'
+        ? 'Moderare Chat'
+      : view === 'contact'
+        ? 'Mesaje Contact'
       : view === 'categories'
         ? 'Categorii & Genuri'
         : view === 'comments'
@@ -647,6 +696,52 @@ function AdminAppInner() {
               {seriesCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-extrabold font-mono tabular-nums">
                   {seriesCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={openAnnouncements}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'announcements'
+                  ? 'bg-white/[0.06] text-amber-400'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <Bell className="w-4 h-4 shrink-0" />
+              Anunțuri & Push
+            </button>
+
+            <button
+              type="button"
+              onClick={openChatMod}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'chat'
+                  ? 'bg-white/[0.06] text-amber-400'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <MessagesSquare className="w-4 h-4 shrink-0" />
+              Chat public
+            </button>
+
+            <button
+              type="button"
+              onClick={openContactInbox}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'contact'
+                  ? 'bg-white/[0.06] text-amber-400'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Mail className="w-4 h-4 shrink-0" />
+                Mesaje Contact
+              </span>
+              {unreadContactCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-zinc-950 text-[10px] font-extrabold font-mono tabular-nums">
+                  {unreadContactCount}
                 </span>
               )}
             </button>
@@ -853,6 +948,12 @@ function AdminAppInner() {
               onToggleStatus={handleToggleStatus}
               onRequestDelete={setMovieToDelete}
             />
+          ) : view === 'announcements' ? (
+            <AdminAnnouncementsPanel user={user} onNotify={showToast} />
+          ) : view === 'chat' ? (
+            <AdminChatPanel user={user} onNotify={showToast} />
+          ) : view === 'contact' ? (
+            <AdminContactPanel user={user} onNotify={showToast} onUnreadChange={setUnreadContactCount} />
           ) : view === 'series' ? (
             <AdminSeriesPanel
               user={user}

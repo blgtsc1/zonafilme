@@ -1,4 +1,5 @@
 import { PublicStorefront } from '@/components/PublicStorefront';
+import { getAllMovieStats } from '@/lib/communityStore';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
 import type { Movie } from '@/lib/movieTypes';
 import { fetchPublicCatalogServer, type PublicMovieRecord } from '@/lib/serverCatalog';
@@ -59,6 +60,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
     <PublicStorefront
       initialMovies={movies.map(toClientMovie)}
       initialLiveStats={initialLiveStats}
+      initialStatsMap={getAllMovieStats()}
       initialView={initialView}
       initialGenre={initialGenre}
       initialQuery={initialQuery}

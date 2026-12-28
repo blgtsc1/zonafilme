@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { AnalyticsTracker } from '@/components/AnalyticsTracker';
-import { ShareSitePopup } from '@/components/ShareSitePopup';
+import { AnnouncementBanner } from '@/components/AnnouncementBanner';
+import { UserAuthProvider } from '@/components/UserAuthProvider';
 import { ENTITY_LINKS, SITE_URL } from '@/lib/serverCatalog';
 import './globals.css';
 
@@ -121,7 +122,7 @@ const ENTITY_GRAPH_JSON_LD = {
   ],
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('zf_theme');var r=document.documentElement;if(t==='light'){r.classList.remove('dark');r.classList.add('light');r.dataset.theme='light';}else{r.classList.remove('light');r.classList.add('dark');r.dataset.theme='dark';}}catch(e){}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('zf_theme');var r=document.documentElement;if(t==='light'){r.classList.remove('dark');r.classList.add('light');r.dataset.theme='light';}else if(t==='netflix'){r.classList.remove('light');r.classList.add('dark');r.dataset.theme='netflix';}else{r.classList.remove('light');r.classList.add('dark');r.dataset.theme='dark';}}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -155,8 +156,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         className="font-sans antialiased selection:bg-[#f5b800]/30 selection:text-amber-100"
       >
         <AnalyticsTracker />
-        <ShareSitePopup />
-        {children}
+        <UserAuthProvider>
+          <AnnouncementBanner />
+          {children}
+        </UserAuthProvider>
       </body>
     </html>
   );

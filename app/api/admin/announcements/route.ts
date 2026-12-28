@@ -1,0 +1,121 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  createAnnouncement,
+  deleteAnnouncement,
+  getSubscriptionCount,
+  getVapidPublicKey,
+  listAnnouncements,
+  sendPushForAnnouncement,
+  updateAnnouncement,
+  type AnnouncementType,
+} from '@/lib/pushStore';
+import { requireAdminOrSecret } from '@/lib/serverAuth';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
+  const auth = await requireAdminOrSecret(req);
+  if (!auth.authorized) {
+    return NextResponse.json({ error: auth.error || 'Neautorizat.' }, { status: auth.status });
+  }
+  return NextResponse.json(
+    {
+      announcements: listAnnouncements(),
+      subscriberCount: getSubscriptionCount(),
+      vapidPublicKey: getVapidPublicKey(),
+    },
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireAdminOrSecret(req);
+  if (!auth.authorized) {
+    return NextResponse.json({ error: auth.error || 'Neautorizat.' }, { status: auth.status });
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: 'JSON invalid.' }, { status: 400 });
+  }
+
+  const action = String(body.action || '').trim();
+  try {
+    if (action === 'create') {
+      const ann = createAnnouncement({
+        title: String(body.title || ''),
+        message: String(body.message || ''),
+        type: (body.type === 'promo' || body.type === 'urgent' ? body.type : 'info') as AnnouncementType,
+        linkUrl: typeof body.linkUrl === 'string' ? body.linkUrl : '',
+        active: body.active !== false,
+      });
+      let pushResult: { sent: number; failed: number; removed: number } | null = null;
+      if (body.sendPush === true) {
+        pushResult = await sendPushForAnnouncement(ann.id);
+      }
+      return NextResponse.json({
+        ok: true,
+        item: ann,
+        pushResult,
+        announcements: listAnnouncements(),
+        subscriberCount: getSubscriptionCount(),
+        message: pushResult
+          ? `Anunț creat și trimis push (${pushResult.sent} dispozitive).`
+          : 'Anunțul a fost publicat.',
+      });
+    }
+
+    if (action === 'update') {
+      const updated = updateAnnouncement(String(body.id || ''), {
+        title: typeof body.title === 'string' ? body.title : undefined,
+        message: typeof body.message === 'string' ? body.message : undefined,
+        type:
+          body.type === 'info' || body.type === 'promo' || body.type === 'urgent'
+            ? (body.type as AnnouncementType)
+            : undefined,
+        linkUrl: typeof body.linkUrl === 'string' ? body.linkUrl : undefined,
+        active: typeof body.active === 'boolean' ? body.active : undefined,
+      });
+      if (!updated) return NextResponse.json({ error: 'Anunțul nu a fost găsit.' }, { status: 404 });
+      return NextResponse.json({
+        ok: true,
+        announcements: listAnnouncements(),
+        subscriberCount: getSubscriptionCount(),
+        message: 'Anunțul a fost actualizat.',
+      });
+    }
+
+    if (action === 'delete') {
+      deleteAnnouncement(String(body.id || ''));
+      return NextResponse.json({
+        ok: true,
+        announcements: listAnnouncements(),
+        subscriberCount: getSubscriptionCount(),
+        message: 'Anunțul a fost șters.',
+      });
+    }
+
+    if (action === 'sendPush') {
+      const pushResult = await sendPushForAnnouncement(String(body.id || ''));
+      return NextResponse.json({
+        ok: true,
+        pushResult,
+        announcements: listAnnouncements(),
+        subscriberCount: getSubscriptionCount(),
+        message: `Notificare push trimisă către ${pushResult.sent} ${
+          pushResult.sent === 1 ? 'dispozitiv' : 'dispozitive'
+        }${pushResult.failed > 0 ? ` (${pushResult.failed} eșuate)` : ''}.`,
+      });
+    }
+
+    return NextResponse.json({ error: 'Acțiune necunoscută.' }, { status: 400 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Eroare la gestionarea anunțului.' },
+      { status: 400 }
+    );
+  }
+}
