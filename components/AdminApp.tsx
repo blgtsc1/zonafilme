@@ -21,6 +21,7 @@ import {
   Plus,
   Tags,
   Tv,
+  Users,
   X,
 } from 'lucide-react';
 import { auth } from '@/lib/firebase';
@@ -44,6 +45,7 @@ import { AdminAnnouncementsPanel } from './AdminAnnouncementsPanel';
 import { AdminChatPanel } from './AdminChatPanel';
 import { AdminContactPanel } from './AdminContactPanel';
 import { AdminSeriesPanel } from './AdminSeriesPanel';
+import { AdminUsersPanel } from './AdminUsersPanel';
 import { AdminTmdbEnricherModal } from './AdminTmdbEnricherModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -53,7 +55,7 @@ import { MovieForm, type MovieSubmitSubtitleOptions } from './MovieForm';
 import { readFileAsBase64, SubtitleManagerModal } from './SubtitleManagerModal';
 import { ToastNotification, type ToastMessage } from './ToastNotification';
 
-type ActiveView = 'dashboard' | 'series' | 'announcements' | 'chat' | 'contact' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
+type ActiveView = 'dashboard' | 'series' | 'announcements' | 'chat' | 'users' | 'contact' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
 type AdminStatus = 'idle' | 'checking' | 'authorized' | 'denied';
 
 function extractFriendlyError(err: unknown, fallback: string): string {
@@ -93,6 +95,7 @@ function AdminAppInner() {
   const [openReportsCount, setOpenReportsCount] = useState(0);
   const [seriesCount, setSeriesCount] = useState(0);
   const [unreadContactCount, setUnreadContactCount] = useState(0);
+  const [usersCount, setUsersCount] = useState(0);
   const [showTmdbEnricher, setShowTmdbEnricher] = useState(false);
   const [subtitleMovie, setSubtitleMovie] = useState<Movie | null>(null);
   const [moviesLoading, setMoviesLoading] = useState(false);
@@ -292,6 +295,21 @@ function AdminAppInner() {
             firebaseUser
               .getIdToken()
               .then((token) =>
+                fetch('/api/admin/users', {
+                  headers: { Authorization: `Bearer ${token}` },
+                  cache: 'no-store',
+                })
+              )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d: { total?: number } | null) => {
+                if (active && typeof d?.total === 'number') {
+                  setUsersCount(d.total);
+                }
+              })
+              .catch(() => undefined);
+            firebaseUser
+              .getIdToken()
+              .then((token) =>
                 fetch('/api/admin/contact', {
                   headers: { Authorization: `Bearer ${token}` },
                   cache: 'no-store',
@@ -397,6 +415,13 @@ function AdminAppInner() {
 
   const openChatMod = () => {
     setView('chat');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openUsers = () => {
+    setView('users');
     setEditingMovie(null);
     setFormServerError(null);
     setMobileMenuOpen(false);
@@ -614,6 +639,8 @@ function AdminAppInner() {
         ? 'Anunțuri & Push'
       : view === 'chat'
         ? 'Moderare Chat'
+      : view === 'users'
+        ? 'Utilizatori înregistrați'
       : view === 'contact'
         ? 'Mesaje Contact'
       : view === 'categories'
@@ -724,6 +751,26 @@ function AdminAppInner() {
             >
               <MessagesSquare className="w-4 h-4 shrink-0" />
               Chat public
+            </button>
+
+            <button
+              type="button"
+              onClick={openUsers}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'users'
+                  ? 'bg-white/[0.06] text-amber-400'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <Users className="w-4 h-4 shrink-0" />
+                Utilizatori
+              </span>
+              {usersCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-extrabold font-mono tabular-nums">
+                  {usersCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -952,6 +999,8 @@ function AdminAppInner() {
             <AdminAnnouncementsPanel user={user} onNotify={showToast} />
           ) : view === 'chat' ? (
             <AdminChatPanel user={user} onNotify={showToast} />
+          ) : view === 'users' ? (
+            <AdminUsersPanel user={user} onNotify={showToast} onCountChange={setUsersCount} />
           ) : view === 'contact' ? (
             <AdminContactPanel user={user} onNotify={showToast} onUnreadChange={setUnreadContactCount} />
           ) : view === 'series' ? (

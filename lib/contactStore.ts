@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './dataDir';
 
 export type ContactCategory = 'general' | 'dmca' | 'tehnic' | 'parteneriat';
 
@@ -29,8 +30,7 @@ const g = globalThis as typeof globalThis & { __zfContactStore?: Runtime };
 
 function getRuntime(): Runtime {
   if (g.__zfContactStore) return g.__zfContactStore;
-  const dir = path.join(process.cwd(), 'data');
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const dir = resolveDataDir();
   const file = path.join(dir, 'contact-messages.json');
   let data: ContactFile = { version: 1, items: [] };
   try {

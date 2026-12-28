@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './dataDir';
 
 export interface ChatMessageRecord {
   id: string;
@@ -51,8 +52,7 @@ const g = globalThis as typeof globalThis & { __zfChatStore?: Runtime };
 
 function getRuntime(): Runtime {
   if (g.__zfChatStore) return g.__zfChatStore;
-  const dir = path.join(process.cwd(), 'data');
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const dir = resolveDataDir();
   const file = path.join(dir, 'chat.json');
   let data: ChatFile = { version: 1, messages: [], mutedHashes: [] };
   try {

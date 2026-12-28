@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './dataDir';
 import * as webpush from 'web-push';
 import type { PushSubscription } from 'web-push';
 
@@ -53,8 +54,7 @@ function writeJsonAtomic(file: string, data: unknown): void {
 function getRuntime(): Runtime {
   if (g.__zfPushStore) return g.__zfPushStore;
 
-  const dir = path.join(process.cwd(), 'data');
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const dir = resolveDataDir();
 
   const vapidFile = path.join(dir, 'push-vapid.json');
   const annFile = path.join(dir, 'announcements.json');

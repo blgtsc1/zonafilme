@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { resolveDataDir } from './dataDir';
 import {
   slugifySeriesTitle,
   sortEpisodes,
@@ -26,11 +27,7 @@ const globalRef = globalThis as typeof globalThis & {
 };
 
 function getDataFile(): string {
-  const dir = path.join(process.cwd(), 'data');
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  }
-  return path.join(dir, 'series.json');
+  return path.join(resolveDataDir(), 'series.json');
 }
 
 function getRuntime(): SeriesStoreRuntime {

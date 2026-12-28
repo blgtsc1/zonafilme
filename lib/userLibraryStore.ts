@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './dataDir';
 
 export interface StoredHistoryItem {
   slug: string;
@@ -37,8 +38,7 @@ const g = globalThis as typeof globalThis & { __zfUserLibraries?: Runtime };
 
 function getRuntime(): Runtime {
   if (g.__zfUserLibraries) return g.__zfUserLibraries;
-  const dir = path.join(process.cwd(), 'data');
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const dir = resolveDataDir();
   const file = path.join(dir, 'user-libraries.json');
   let data: UserLibrariesFile = { version: 1, users: {} };
   try {
@@ -204,6 +204,7 @@ export function listRegisteredUsers(): Array<{
   displayName: string;
   favoritesCount: number;
   historyCount: number;
+  progressCount: number;
   updatedAt: number;
 }> {
   const rt = getRuntime();
@@ -214,7 +215,18 @@ export function listRegisteredUsers(): Array<{
       displayName: u.displayName,
       favoritesCount: (u.favorites || []).length,
       historyCount: (u.history || []).length,
+      progressCount: (u.progress || []).length,
       updatedAt: u.updatedAt || 0,
     }))
     .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function deleteUserLibrary(uid: string): boolean {
+  const key = String(uid || '').trim();
+  if (!key) return false;
+  const rt = getRuntime();
+  if (!rt.data.users[key]) return false;
+  delete rt.data.users[key];
+  flush(rt);
+  return true;
 }
