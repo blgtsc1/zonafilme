@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import webpush, { type PushSubscription } from 'web-push';
+import * as webpush from 'web-push';
+import type { PushSubscription } from 'web-push';
 
 export type AnnouncementType = 'info' | 'promo' | 'urgent';
 
