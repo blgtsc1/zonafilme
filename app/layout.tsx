@@ -3,11 +3,14 @@ import { AnalyticsTracker } from '@/components/AnalyticsTracker';
 import { AnnouncementBanner } from '@/components/AnnouncementBanner';
 import { UserAuthProvider } from '@/components/UserAuthProvider';
 import { ENTITY_LINKS, SITE_URL } from '@/lib/serverCatalog';
+import { getSiteConfig } from '@/lib/siteConfigStore';
 import './globals.css';
+
+export const dynamic = 'force-dynamic';
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: '(prefers-color-scheme: dark)', color: '#0A0B0F' },
+    { media: '(prefers-color-scheme: dark)', color: '#141414' },
     { media: '(prefers-color-scheme: light)', color: '#F4F5F8' },
   ],
 };
@@ -122,13 +125,20 @@ const ENTITY_GRAPH_JSON_LD = {
   ],
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('zf_theme');var r=document.documentElement;if(t==='light'){r.classList.remove('dark');r.classList.add('light');r.dataset.theme='light';}else if(t==='netflix'){r.classList.remove('light');r.classList.add('dark');r.dataset.theme='netflix';}else{r.classList.remove('light');r.classList.add('dark');r.dataset.theme='dark';}}catch(e){}})();`;
+function buildThemeInitScript(theme: 'netflix' | 'dark' | 'light'): string {
+  const cls = theme === 'light' ? 'light' : 'dark';
+  const rm = theme === 'light' ? 'dark' : 'light';
+  return `(function(){try{var r=document.documentElement;r.classList.remove('${rm}');r.classList.add('${cls}');r.dataset.theme='${theme}';localStorage.setItem('zf_theme','${theme}');}catch(e){}})();`;
+}
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const { defaultTheme } = getSiteConfig();
+  const htmlClass = defaultTheme === 'light' ? 'light' : 'dark';
+  const themeScript = buildThemeInitScript(defaultTheme);
   return (
-    <html lang="ro" className="dark" suppressHydrationWarning>
+    <html lang="ro" className={htmlClass} data-theme={defaultTheme} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link rel="me" href={ENTITY_LINKS.github} />

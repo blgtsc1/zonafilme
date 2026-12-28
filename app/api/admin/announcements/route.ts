@@ -10,6 +10,7 @@ import {
   type AnnouncementType,
 } from '@/lib/pushStore';
 import { requireAdminOrSecret } from '@/lib/serverAuth';
+import { getSiteConfig } from '@/lib/siteConfigStore';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -108,6 +109,41 @@ export async function POST(req: NextRequest) {
         message: `Notificare push trimisă către ${pushResult.sent} ${
           pushResult.sent === 1 ? 'dispozitiv' : 'dispozitive'
         }${pushResult.failed > 0 ? ` (${pushResult.failed} eșuate)` : ''}.`,
+      });
+    }
+
+    if (action === 'notifyNewMovie') {
+      const cfg = getSiteConfig();
+      const force = body.force === true;
+      if (!force && !cfg.autoPushOnNewMovie) {
+        return NextResponse.json({
+          ok: true,
+          skipped: true,
+          message: 'Auto-Push la film nou este dezactivat.',
+        });
+      }
+      const title = String(body.title || '').trim();
+      const slug = String(body.slug || '').trim().toLowerCase();
+      const yearNum = Number(body.year);
+      const yearText = Number.isFinite(yearNum) && yearNum > 1900 ? ` (${yearNum})` : '';
+      if (!title || !slug) {
+        return NextResponse.json({ error: 'Titlul și slug-ul filmului sunt obligatorii.' }, { status: 400 });
+      }
+      const ann = createAnnouncement({
+        title: 'Film nou adăugat!',
+        message: `${title}${yearText} este acum disponibil pe ZonaFilme.`,
+        type: 'promo',
+        linkUrl: `/film/${slug}`,
+        active: true,
+      });
+      const pushResult = await sendPushForAnnouncement(ann.id);
+      return NextResponse.json({
+        ok: true,
+        item: ann,
+        pushResult,
+        announcements: listAnnouncements(),
+        subscriberCount: getSubscriptionCount(),
+        message: `Alertă live activată pe site și push trimis (${pushResult.sent} dispozitive).`,
       });
     }
 

@@ -18,6 +18,7 @@ import {
   Menu,
   MessageCircle,
   MessageSquarePlus,
+  Palette,
   Plus,
   Tags,
   Tv,
@@ -35,6 +36,7 @@ import {
 } from '@/lib/movieService';
 import type { Movie, MovieFormData } from '@/lib/movieTypes';
 import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
+import { applyTheme, type SiteTheme } from '@/lib/userLibrary';
 import { AccessDeniedScreen } from './AccessDeniedScreen';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 import { AdminCategoriesPanel } from './AdminCategoriesPanel';
@@ -96,6 +98,9 @@ function AdminAppInner() {
   const [seriesCount, setSeriesCount] = useState(0);
   const [unreadContactCount, setUnreadContactCount] = useState(0);
   const [usersCount, setUsersCount] = useState(0);
+  const [siteTheme, setSiteTheme] = useState<SiteTheme>('netflix');
+  const [autoPushOnNewMovie, setAutoPushOnNewMovie] = useState(true);
+  const [configSaving, setConfigSaving] = useState(false);
   const [showTmdbEnricher, setShowTmdbEnricher] = useState(false);
   const [subtitleMovie, setSubtitleMovie] = useState<Movie | null>(null);
   const [moviesLoading, setMoviesLoading] = useState(false);
@@ -277,6 +282,30 @@ function AdminAppInner() {
               });
             void loadSubtitlesMap(firebaseUser);
             void loadCustomCategories(firebaseUser);
+            firebaseUser
+              .getIdToken()
+              .then((token) =>
+                fetch('/api/admin/site-config', {
+                  headers: { Authorization: `Bearer ${token}` },
+                  cache: 'no-store',
+                })
+              )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d: { config?: { defaultTheme?: SiteTheme; autoPushOnNewMovie?: boolean } } | null) => {
+                if (active && d?.config) {
+                  if (
+                    d.config.defaultTheme === 'netflix' ||
+                    d.config.defaultTheme === 'dark' ||
+                    d.config.defaultTheme === 'light'
+                  ) {
+                    setSiteTheme(d.config.defaultTheme);
+                  }
+                  if (typeof d.config.autoPushOnNewMovie === 'boolean') {
+                    setAutoPushOnNewMovie(d.config.autoPushOnNewMovie);
+                  }
+                }
+              })
+              .catch(() => undefined);
             firebaseUser
               .getIdToken()
               .then((token) =>
@@ -511,6 +540,57 @@ function AdminAppInner() {
     });
   }, []);
 
+  const updateSiteConfigRemote = useCallback(
+    async (patch: { defaultTheme?: SiteTheme; autoPushOnNewMovie?: boolean }) => {
+      if (!user) return;
+      setConfigSaving(true);
+      try {
+        const token = await user.getIdToken();
+        const res = await fetch('/api/admin/site-config', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(patch),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          config?: { defaultTheme?: SiteTheme; autoPushOnNewMovie?: boolean };
+          message?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          showToast('error', data.error || 'Nu s-au putut salva setările site-ului.');
+          return;
+        }
+        if (data.config) {
+          if (
+            data.config.defaultTheme === 'netflix' ||
+            data.config.defaultTheme === 'dark' ||
+            data.config.defaultTheme === 'light'
+          ) {
+            setSiteTheme(data.config.defaultTheme);
+            applyTheme(data.config.defaultTheme);
+          }
+          if (typeof data.config.autoPushOnNewMovie === 'boolean') {
+            setAutoPushOnNewMovie(data.config.autoPushOnNewMovie);
+          }
+        }
+        if (data.message) showToast('success', data.message);
+      } catch {
+        showToast('error', 'Eroare de rețea la salvarea setărilor.');
+      } finally {
+        setConfigSaving(false);
+      }
+    },
+    [showToast, user]
+  );
+
+  const handleToggleAutoPush = useCallback(() => {
+    void updateSiteConfigRemote({ autoPushOnNewMovie: !autoPushOnNewMovie });
+  }, [autoPushOnNewMovie, updateSiteConfigRemote]);
+
   const handleSaveMovie = async (
     data: MovieFormData,
     subtitleOptions: MovieSubmitSubtitleOptions
@@ -527,6 +607,32 @@ function AdminAppInner() {
       } else {
         await createMovie(data, user.uid);
         successMsg = `Filmul „${data.title.trim()}” a fost adăugat în catalog.`;
+        if (data.status === 'publicat' && autoPushOnNewMovie && data.slug) {
+          try {
+            const token = await user.getIdToken();
+            const pushRes = await fetch('/api/admin/announcements', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                action: 'notifyNewMovie',
+                title: data.title.trim(),
+                slug: data.slug,
+                year: data.year,
+              }),
+            });
+            if (pushRes.ok) {
+              const pushData = (await pushRes.json()) as { skipped?: boolean };
+              if (!pushData.skipped) {
+                successMsg += ' Notificare push activată automat pentru vizitatori!';
+              }
+            }
+          } catch {
+            // Movie already saved cleanly
+          }
+        }
       }
 
       if (data.slug && subtitleOptions.manualSubtitleFile) {
@@ -885,6 +991,68 @@ function AdminAppInner() {
               Adaugă film
             </button>
 
+            <div className="pt-3 mt-2 border-t border-white/[0.06] space-y-2.5 px-1">
+              <div>
+                <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500 px-2 mb-1.5">
+                  <Palette className="w-3 h-3 text-[#e50914]" />
+                  Temă site (global)
+                </p>
+                <div className="grid grid-cols-3 gap-1">
+                  {([
+                    { id: 'netflix', label: 'Netflix', dot: 'bg-[#e50914]' },
+                    { id: 'dark', label: 'Zona', dot: 'bg-[#f5b800]' },
+                    { id: 'light', label: 'Luminos', dot: 'bg-white border border-zinc-400' },
+                  ] as const).map((opt) => {
+                    const activeOpt = siteTheme === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={configSaving}
+                        onClick={() => void updateSiteConfigRemote({ defaultTheme: opt.id })}
+                        className={`flex flex-col items-center gap-1 px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                          activeOpt
+                            ? 'bg-white/[0.09] border-white/25 text-white'
+                            : 'bg-[#171A21]/60 border-white/[0.06] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <span className={`w-2.5 h-2.5 rounded-full ${opt.dot}`} />
+                        <span className="truncate max-w-full">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={configSaving}
+                onClick={handleToggleAutoPush}
+                aria-pressed={autoPushOnNewMovie}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-60 ${
+                  autoPushOnNewMovie
+                    ? 'bg-[#e50914]/15 border-[#e50914]/45 text-red-100'
+                    : 'bg-[#171A21]/60 border-white/[0.06] text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <span className="min-w-0">
+                  <span className="block text-[11px] font-bold leading-tight">
+                    Auto-Push la film nou
+                  </span>
+                  <span className="block text-[9px] text-zinc-400 leading-tight mt-0.5">
+                    Alertă live fără accept + push
+                  </span>
+                </span>
+                <span
+                  className={`w-8 h-[18px] rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                    autoPushOnNewMovie ? 'bg-[#e50914] justify-end' : 'bg-zinc-700 justify-start'
+                  }`}
+                >
+                  <span className="w-3.5 h-3.5 rounded-full bg-white shadow" />
+                </span>
+              </button>
+            </div>
+
             <div className="pt-2 mt-2 border-t border-white/[0.06]">
               <Link
                 href="/"
@@ -996,7 +1164,7 @@ function AdminAppInner() {
               onRequestDelete={setMovieToDelete}
             />
           ) : view === 'announcements' ? (
-            <AdminAnnouncementsPanel user={user} onNotify={showToast} />
+            <AdminAnnouncementsPanel user={user} onNotify={showToast} autoPushOnNewMovie={autoPushOnNewMovie} onToggleAutoPush={handleToggleAutoPush} configSaving={configSaving} />
           ) : view === 'chat' ? (
             <AdminChatPanel user={user} onNotify={showToast} />
           ) : view === 'users' ? (

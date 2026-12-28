@@ -18,9 +18,15 @@ interface AnnouncementItem {
 export function AdminAnnouncementsPanel({
   user,
   onNotify,
+  autoPushOnNewMovie = true,
+  onToggleAutoPush,
+  configSaving = false,
 }: {
   user: User;
   onNotify: (type: 'success' | 'error', text: string) => void;
+  autoPushOnNewMovie?: boolean;
+  onToggleAutoPush?: () => void;
+  configSaving?: boolean;
 }) {
   const [items, setItems] = useState<AnnouncementItem[]>([]);
   const [subscriberCount, setSubscriberCount] = useState(0);
@@ -174,8 +180,27 @@ export function AdminAnnouncementsPanel({
             Publică bannere pe site și trimite notificări push în browser/telefon.
           </p>
         </div>
-        <div className="px-3.5 py-2 rounded-xl bg-[#111318] border border-white/[0.08] text-xs font-semibold text-zinc-200">
-          Abonați Push: <span className="text-amber-400 font-mono">{subscriberCount}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {onToggleAutoPush && (
+            <button
+              type="button"
+              disabled={configSaving}
+              onClick={onToggleAutoPush}
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60 ${
+                autoPushOnNewMovie
+                  ? 'bg-[#e50914]/15 border-[#e50914]/50 text-red-200'
+                  : 'bg-[#111318] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${autoPushOnNewMovie ? 'bg-[#e50914]' : 'bg-zinc-600'}`}
+              />
+              Auto-Push la film nou: {autoPushOnNewMovie ? 'ON' : 'OFF'}
+            </button>
+          )}
+          <div className="px-3.5 py-2 rounded-xl bg-[#111318] border border-white/[0.08] text-xs font-semibold text-zinc-200">
+            Abonați Push: <span className="text-amber-400 font-mono">{subscriberCount}</span>
+          </div>
         </div>
       </div>
 

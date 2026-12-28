@@ -52,13 +52,17 @@ export function getVisitorId(): string {
 }
 
 export function getStoredTheme(): SiteTheme {
-  if (typeof window === 'undefined') return 'dark';
+  if (typeof window === 'undefined') return 'netflix';
   try {
+    const domTheme = document.documentElement?.dataset?.theme;
+    if (domTheme === 'light' || domTheme === 'netflix' || domTheme === 'dark') {
+      return domTheme;
+    }
     const val = localStorage.getItem(THEME_KEY);
     if (val === 'light' || val === 'netflix' || val === 'dark') return val;
-    return 'dark';
+    return 'netflix';
   } catch {
-    return 'dark';
+    return 'netflix';
   }
 }
 

@@ -17,23 +17,14 @@ import {
   LogOut,
   MessageCircle,
   MessageSquarePlus,
-  Moon,
-  Palette,
   Search,
   Share2,
   Shield,
   Star,
-  Sun,
   Tv,
   User,
   X,
 } from 'lucide-react';
-import {
-  applyTheme,
-  getStoredTheme,
-  type SiteTheme,
-  THEME_CHANGE_EVENT,
-} from '@/lib/userLibrary';
 import { useChatActivity } from '@/lib/useChatActivity';
 import { useUserAuth } from './UserAuthProvider';
 
@@ -154,32 +145,6 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
   );
 }
 
-const THEME_OPTIONS: Array<{
-  id: SiteTheme;
-  label: string;
-  desc: string;
-  swatch: string;
-}> = [
-  {
-    id: 'dark',
-    label: 'ZonaFilme',
-    desc: 'Principal · Dark & Auriu',
-    swatch: 'bg-[#f5b800]',
-  },
-  {
-    id: 'netflix',
-    label: 'Netflix',
-    desc: 'Negru Cinema & Roșu',
-    swatch: 'bg-[#e50914]',
-  },
-  {
-    id: 'light',
-    label: 'Luminos',
-    desc: 'Mod zi (Light)',
-    swatch: 'bg-white border border-slate-400',
-  },
-];
-
 export function SiteHeader({
   searchQuery,
   onSearchChange,
@@ -191,8 +156,6 @@ export function SiteHeader({
   const chatActivity = useChatActivity();
   const [searchOpen, setSearchOpen] = useState(Boolean(searchQuery));
   const [localSearch, setLocalSearch] = useState(searchQuery || '');
-  const [theme, setTheme] = useState<SiteTheme>('dark');
-  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
@@ -202,22 +165,9 @@ export function SiteHeader({
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
-  const themeWrapRef = useRef<HTMLDivElement | null>(null);
   const accountWrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const syncTheme = () => setTheme(getStoredTheme());
-    const id = window.requestAnimationFrame(syncTheme);
-    const onThemeChange = (e: Event) => {
-      const detail = (e as CustomEvent<SiteTheme>).detail;
-      if (detail === 'light' || detail === 'netflix' || detail === 'dark') {
-        setTheme(detail);
-      } else {
-        setTheme(getStoredTheme());
-      }
-    };
-    window.addEventListener(THEME_CHANGE_EVENT, onThemeChange);
-
     if ('serviceWorker' in navigator && 'PushManager' in window) {
       navigator.serviceWorker
         .getRegistration('/sw.js')
@@ -225,11 +175,6 @@ export function SiteHeader({
         .then((sub) => setPushSubscribed(Boolean(sub)))
         .catch(() => undefined);
     }
-
-    return () => {
-      window.cancelAnimationFrame(id);
-      window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
-    };
   }, []);
 
   useEffect(() => {
@@ -278,9 +223,6 @@ export function SiteHeader({
       if (searchWrapRef.current && !searchWrapRef.current.contains(target)) {
         setSuggestOpen(false);
       }
-      if (themeWrapRef.current && !themeWrapRef.current.contains(target)) {
-        setThemeMenuOpen(false);
-      }
       if (accountWrapRef.current && !accountWrapRef.current.contains(target)) {
         setAccountMenuOpen(false);
       }
@@ -288,7 +230,6 @@ export function SiteHeader({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSuggestOpen(false);
-        setThemeMenuOpen(false);
         setAccountMenuOpen(false);
       }
     };
@@ -300,11 +241,6 @@ export function SiteHeader({
     };
   }, []);
 
-  const handleSelectTheme = (next: SiteTheme) => {
-    setTheme(next);
-    applyTheme(next);
-    setThemeMenuOpen(false);
-  };
 
   const handleTogglePush = async () => {
     setPushBusy(true);
@@ -496,7 +432,6 @@ export function SiteHeader({
                   openAuthModal('login');
                 } else {
                   setAccountMenuOpen((v) => !v);
-                  setThemeMenuOpen(false);
                 }
               }}
               aria-label={user ? 'Contul meu' : 'Conectare sau cont nou'}
@@ -573,58 +508,6 @@ export function SiteHeader({
                     Deconectare
                   </button>
                 </div>
-              </div>
-            )}
-          </div>
-
-          {/* 3-Theme Switcher Popover */}
-          <div ref={themeWrapRef} className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setThemeMenuOpen((v) => !v);
-                setAccountMenuOpen(false);
-              }}
-              aria-label="Alege tema site-ului"
-              title="Schimbă tema (ZonaFilme / Netflix / Luminos)"
-              className="w-10 h-10 inline-flex items-center justify-center rounded-full text-[var(--zf-text-soft)] hover:text-[var(--zf-accent-text)] hover:bg-[var(--zf-surface-2)] transition-colors cursor-pointer shrink-0"
-            >
-              {theme === 'light' ? (
-                <Moon className="w-[18px] h-[18px]" />
-              ) : theme === 'netflix' ? (
-                <Palette className="w-[18px] h-[18px] text-[#e50914]" />
-              ) : (
-                <Sun className="w-[18px] h-[18px]" />
-              )}
-            </button>
-
-            {themeMenuOpen && (
-              <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-[var(--zf-border-strong)] bg-[var(--zf-surface)] shadow-2xl p-1.5 z-50 space-y-0.5">
-                <p className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--zf-muted)]">
-                  Alege tema
-                </p>
-                {THEME_OPTIONS.map((opt) => {
-                  const selected = theme === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleSelectTheme(opt.id)}
-                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left transition-colors cursor-pointer ${
-                        selected
-                          ? 'bg-[var(--zf-accent-soft)] text-[var(--zf-text)]'
-                          : 'hover:bg-[var(--zf-surface-2)] text-[var(--zf-text-soft)]'
-                      }`}
-                    >
-                      <span className={`w-4 h-4 rounded-full shrink-0 ${opt.swatch}`} />
-                      <span className="flex-1 min-w-0">
-                        <span className="block text-xs font-bold">{opt.label}</span>
-                        <span className="block text-[10px] text-[var(--zf-muted)]">{opt.desc}</span>
-                      </span>
-                      {selected && <Check className="w-3.5 h-3.5 text-[var(--zf-accent-text)] shrink-0" />}
-                    </button>
-                  );
-                })}
               </div>
             )}
           </div>
