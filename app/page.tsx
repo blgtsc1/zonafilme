@@ -1,8 +1,13 @@
+import type { Metadata } from 'next';
 import { PublicStorefront } from '@/components/PublicStorefront';
 import { getAllMovieStats } from '@/lib/communityStore';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
 import { isEroticMovie, type Movie } from '@/lib/movieTypes';
-import { fetchPublicCatalogServer, type PublicMovieRecord } from '@/lib/serverCatalog';
+import {
+  fetchPublicCatalogServer,
+  type PublicMovieRecord,
+  SITE_URL,
+} from '@/lib/serverCatalog';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,7 +16,46 @@ interface HomePageProps {
     view?: string | string[];
     gen?: string | string[];
     q?: string | string[];
+    sub?: string | string[];
+    lang?: string | string[];
+    qual?: string | string[];
+    country?: string | string[];
+    y1?: string | string[];
+    y2?: string | string[];
+    min?: string | string[];
+    sort?: string | string[];
   }>;
+}
+
+export async function generateMetadata({ searchParams }: HomePageProps): Promise<Metadata> {
+  const params = await searchParams;
+  const hasFilterQuery = Boolean(
+    firstParam(params?.view) ||
+      firstParam(params?.gen) ||
+      firstParam(params?.q) ||
+      firstParam(params?.sub) ||
+      firstParam(params?.lang) ||
+      firstParam(params?.qual) ||
+      firstParam(params?.country) ||
+      firstParam(params?.y1) ||
+      firstParam(params?.y2) ||
+      firstParam(params?.min) ||
+      firstParam(params?.sort)
+  );
+
+  return {
+    alternates: {
+      canonical: `${SITE_URL}/`,
+    },
+    ...(hasFilterQuery
+      ? {
+          robots: {
+            index: false,
+            follow: true,
+          },
+        }
+      : {}),
+  };
 }
 
 function toClientMovie(record: PublicMovieRecord): Movie {
@@ -61,15 +105,51 @@ export default async function HomePage({ searchParams }: HomePageProps) {
   const initialGenre = firstParam(params?.gen) || 'Toate';
   const initialQuery = firstParam(params?.q);
   const initialLiveStats = getLiveStatsSnapshot();
+  const statsMap = getAllMovieStats();
+  const sfwCatalog = movies.filter((m) => !isEroticMovie(m)).slice(0, 12);
+
+  const homeJsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Acasă', item: `${SITE_URL}/` },
+          { '@type': 'ListItem', position: 2, name: 'Catalog Filme Online', item: `${SITE_URL}/#catalog` },
+        ],
+      },
+      ...(sfwCatalog.length > 0
+        ? [
+            {
+              '@type': 'ItemList',
+              name: 'Filme Online Subtitrate Recomandate',
+              numberOfItems: sfwCatalog.length,
+              itemListElement: sfwCatalog.map((m, idx) => ({
+                '@type': 'ListItem',
+                position: idx + 1,
+                url: `${SITE_URL}/film/${encodeURIComponent(m.slug)}`,
+                name: `${m.title}${m.year > 0 ? ` (${m.year})` : ''}`,
+              })),
+            },
+          ]
+        : []),
+    ],
+  };
 
   return (
-    <PublicStorefront
-      initialMovies={movies.map(toClientMovie)}
-      initialLiveStats={initialLiveStats}
-      initialStatsMap={getAllMovieStats()}
-      initialView={initialView}
-      initialGenre={initialGenre}
-      initialQuery={initialQuery}
-    />
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd) }}
+      />
+      <PublicStorefront
+        initialMovies={movies.map(toClientMovie)}
+        initialLiveStats={initialLiveStats}
+        initialStatsMap={statsMap}
+        initialView={initialView}
+        initialGenre={initialGenre}
+        initialQuery={initialQuery}
+      />
+    </>
   );
 }

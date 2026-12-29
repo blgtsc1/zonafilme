@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 import { preconnect, prefetchDNS } from 'react-dom';
 import { MovieSlugTracker } from '@/components/AnalyticsTracker';
 import { FilmPageClient } from '@/components/FilmPageClient';
+import { getAllMovieStats } from '@/lib/communityStore';
+import { genreToSlug } from '@/lib/genreSlug';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
 import { detectWatchSourceType, extractSafeOrigin } from '@/lib/mediaUrl';
 import { isEroticMovie, type Movie } from '@/lib/movieTypes';
@@ -57,6 +59,69 @@ async function resolveMovieBySlug(rawSlug: string) {
   return { movie: found ?? null, movies };
 }
 
+function stripYearSuffix(title: string, year: number): string {
+  const clean = title.trim();
+  if (!year) return clean;
+  return clean.replace(new RegExp(`\\s*\\(${year}\\)\\s*$`), '').trim() || clean;
+}
+
+function truncateAtWord(text: string, maxLen: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  const sliced = clean.slice(0, Math.max(0, maxLen - 1));
+  const lastSpace = sliced.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxLen * 0.55) ? sliced.slice(0, lastSpace) : sliced;
+  return `${cut.replace(/[,:;.\-\s]+$/, '')}…`;
+}
+
+function buildFilmSeoTitle(movie: PublicMovieRecord): string {
+  const cleanTitle = stripYearSuffix(movie.title, movie.year);
+  const yr = movie.year > 1900 ? ` (${movie.year})` : '';
+  const base = `${cleanTitle}${yr}`;
+  const candidates = [
+    `${base} Online Subtitrat HD | ZonaFilme`,
+    `${base} Online Subtitrat HD`,
+    `${base} Subtitrat HD`,
+    `${cleanTitle} Subtitrat HD`,
+  ];
+  for (const candidate of candidates) {
+    if (candidate.length <= 60) return candidate;
+  }
+  const budget = Math.max(18, 60 - `${yr} Subtitrat HD`.length);
+  return `${truncateAtWord(cleanTitle, budget).replace(/…$/, '')}${yr} Subtitrat HD`.slice(0, 60);
+}
+
+function buildFilmSeoDescription(movie: PublicMovieRecord): string {
+  const cleanTitle = stripYearSuffix(movie.title, movie.year);
+  const yr = movie.year > 1900 ? ` (${movie.year})` : '';
+  const lead = `Vezi ${cleanTitle}${yr} online subtitrat în română HD gratis.`;
+  const cta = 'Vezi acum!';
+  const rawDesc = (movie.description || '')
+    .replace(/^\s*despre\s+film\s*[:\-–—]?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (rawDesc.length >= 25) {
+    const withCtaOverhead = lead.length + 1 + 1 + cta.length;
+    const descBudget = 155 - withCtaOverhead;
+    if (descBudget >= 35) {
+      const snippet = truncateAtWord(rawDesc, descBudget);
+      const composed = `${lead} ${snippet} ${cta}`;
+      if (composed.length <= 155) return composed;
+    }
+    return truncateAtWord(`${lead} ${rawDesc}`, 155);
+  }
+
+  const extras = [
+    movie.rating > 0 ? `IMDb ${movie.rating.toFixed(1)}` : '',
+    movie.genres.length > 0 ? movie.genres.slice(0, 2).join(', ') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const fallback = `${lead}${extras ? ` ${extras}.` : ''} Redare rapidă fără întreruperi. ${cta}`;
+  return fallback.length <= 155 ? fallback : truncateAtWord(fallback, 155);
+}
+
 export async function generateMetadata({ params }: FilmPageProps): Promise<Metadata> {
   const { slug } = await params;
   const { movie } = await resolveMovieBySlug(slug);
@@ -68,11 +133,8 @@ export async function generateMetadata({ params }: FilmPageProps): Promise<Metad
     };
   }
 
-  const title = `${movie.title}${movie.year ? ` (${movie.year})` : ''} — Film Online Subtitrat | ZonaFilme`;
-  const description = (
-    movie.description ||
-    `Vizionează ${movie.title} online subtitrat în română (${movie.genres.join(', ') || 'Film'}) pe ZonaFilme.`
-  ).slice(0, 160);
+  const title = buildFilmSeoTitle(movie);
+  const description = buildFilmSeoDescription(movie);
   const canonicalUrl = `${SITE_URL}/film/${encodeURIComponent(movie.slug)}`;
 
   return {
@@ -84,6 +146,8 @@ export async function generateMetadata({ params }: FilmPageProps): Promise<Metad
       description,
       type: 'video.movie',
       url: canonicalUrl,
+      siteName: 'ZonaFilme',
+      locale: 'ro_RO',
       images: movie.posterUrl ? [{ url: movie.posterUrl, alt: movie.title }] : undefined,
     },
     twitter: {
@@ -118,7 +182,7 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
     preconnect(posterOrigin);
   }
 
-  // Serialize only the 8 similar movies needed by the page instead of the entire catalog
+  // Serialize up to 8 similar movies (same genre first, topped up cleanly from catalog)
   const others = movies.filter(
     (m) => m.slug !== movie.slug && isEroticMovie(m) === isAdult
   );
@@ -128,23 +192,59 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
     const matched = others.filter((m) =>
       m.genres.some((g) => genreSet.has(g.toLowerCase()))
     );
-    return (matched.length >= 2 ? matched : others).slice(0, 8);
+    if (matched.length >= 7) return matched.slice(0, 8);
+    const matchedSlugs = new Set(matched.map((m) => m.slug));
+    const filler = others.filter((m) => !matchedSlugs.has(m.slug));
+    return [...matched, ...filler].slice(0, 8);
   })();
 
   const canonicalUrl = `${SITE_URL}/film/${encodeURIComponent(movie.slug)}`;
+  const primaryGenre = movie.genres.find((g) => !isEroticMovie({ genres: [g] })) || movie.genres[0] || '';
+  const stats = getAllMovieStats()[movie.slug.toLowerCase()];
+  const ratingCount = Math.max(1, (stats?.likes || 0) + (stats?.dislikes || 0));
+  const actors = (movie.cast || '')
+    .split(',')
+    .map((a) => a.trim())
+    .filter(Boolean)
+    .slice(0, 6)
+    .map((name) => ({ '@type': 'Person', name }));
+  const validUploadDate =
+    movie.updatedAtIso ||
+    (movie.releaseDate && /^\d{4}-\d{2}-\d{2}$/.test(movie.releaseDate)
+      ? `${movie.releaseDate}T00:00:00Z`
+      : movie.year > 1900
+        ? `${movie.year}-01-01T00:00:00Z`
+        : undefined);
+  const cleanTitle = stripYearSuffix(movie.title, movie.year);
+
   const jsonLd = {
     '@context': 'https://schema.org',
     '@graph': [
       {
         '@type': 'Movie',
         '@id': `${canonicalUrl}#movie`,
-        name: movie.title,
+        name: cleanTitle,
         url: canonicalUrl,
-        image: movie.posterUrl || undefined,
-        description: movie.description || undefined,
-        datePublished: movie.year ? String(movie.year) : undefined,
+        image: [movie.posterUrl, movie.backdropUrl].filter(Boolean),
+        description: buildFilmSeoDescription(movie),
+        datePublished: movie.releaseDate || (movie.year ? String(movie.year) : undefined),
         genre: movie.genres.length > 0 ? movie.genres : undefined,
         duration: movie.duration > 0 ? `PT${movie.duration}M` : undefined,
+        inLanguage: 'ro',
+        subtitleLanguage: movie.hasSubtitle ? 'ro' : undefined,
+        countryOfOrigin: movie.country ? { '@type': 'Country', name: movie.country } : undefined,
+        actor: actors.length > 0 ? actors : undefined,
+        potentialAction: {
+          '@type': 'WatchAction',
+          target: {
+            '@type': 'EntryPoint',
+            urlTemplate: canonicalUrl,
+            actionPlatform: [
+              'http://schema.org/DesktopWebPlatform',
+              'http://schema.org/MobileWebPlatform',
+            ],
+          },
+        },
         aggregateRating:
           movie.rating > 0
             ? {
@@ -152,24 +252,41 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
                 ratingValue: Number(movie.rating.toFixed(1)),
                 bestRating: 10,
                 worstRating: 1,
-                ratingCount: 1,
+                ratingCount,
               }
             : undefined,
       },
-      {
-        '@type': 'VideoObject',
-        name: movie.title,
-        description: movie.description || `Vizionează ${movie.title} online subtitrat.`,
-        thumbnailUrl: movie.backdropUrl || movie.posterUrl || undefined,
-        uploadDate: movie.updatedAtIso || undefined,
-        duration: movie.duration > 0 ? `PT${movie.duration}M` : undefined,
-        embedUrl: canonicalUrl,
-      },
+      ...(validUploadDate
+        ? [
+            {
+              '@type': 'VideoObject',
+              name: `${cleanTitle}${movie.year > 1900 ? ` (${movie.year})` : ''} Online Subtitrat`,
+              description: buildFilmSeoDescription(movie),
+              thumbnailUrl: movie.backdropUrl || movie.posterUrl || undefined,
+              uploadDate: validUploadDate,
+              duration: movie.duration > 0 ? `PT${movie.duration}M` : undefined,
+              embedUrl: canonicalUrl,
+              inLanguage: 'ro',
+            },
+          ]
+        : []),
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
           { '@type': 'ListItem', position: 1, name: 'ZonaFilme', item: `${SITE_URL}/` },
-          { '@type': 'ListItem', position: 2, name: movie.title, item: canonicalUrl },
+          ...(primaryGenre
+            ? [
+                {
+                  '@type': 'ListItem',
+                  position: 2,
+                  name: primaryGenre,
+                  item: isEroticMovie({ genres: [primaryGenre] })
+                    ? `${SITE_URL}/adult-zone`
+                    : `${SITE_URL}/gen/${encodeURIComponent(genreToSlug(primaryGenre))}`,
+                },
+                { '@type': 'ListItem', position: 3, name: cleanTitle, item: canonicalUrl },
+              ]
+            : [{ '@type': 'ListItem', position: 2, name: cleanTitle, item: canonicalUrl }]),
         ],
       },
     ],

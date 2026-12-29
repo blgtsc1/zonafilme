@@ -48,6 +48,8 @@ export function PosterThumbnail({
       <img
         src={trimmed}
         alt={alt}
+        width={size === 'lg' ? 300 : 80}
+        height={size === 'lg' ? 450 : 120}
         referrerPolicy="no-referrer"
         loading={priority ? 'eager' : 'lazy'}
         fetchPriority={priority ? 'high' : undefined}

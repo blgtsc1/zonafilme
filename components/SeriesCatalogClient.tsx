@@ -185,7 +185,7 @@ export function SeriesCatalogClient({
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5">
-              {filteredSeries.map((item) => {
+              {filteredSeries.map((item, idx) => {
                 const seasonCount = getSeriesSeasonNumbers(item.episodes).length;
                 const episodeCount = item.episodes.length;
                 return (
@@ -200,6 +200,11 @@ export function SeriesCatalogClient({
                         <img
                           src={item.posterUrl}
                           alt={item.title}
+                          width={300}
+                          height={450}
+                          loading={idx < 5 ? 'eager' : 'lazy'}
+                          fetchPriority={idx < 5 ? 'high' : undefined}
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                         />

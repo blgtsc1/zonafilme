@@ -1185,7 +1185,12 @@ export function HlsVideoPlayer({
             /* eslint-disable-next-line @next/next/no-img-element */
             <img
               src={backdrop}
-              alt=""
+              alt={title}
+              width={1280}
+              height={720}
+              loading="eager"
+              fetchPriority="high"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover/cover:opacity-95 transition-opacity"
             />
@@ -1195,13 +1200,22 @@ export function HlsVideoPlayer({
               <img
                 src={poster}
                 alt=""
+                width={300}
+                height={450}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover opacity-40 blur-2xl scale-125 pointer-events-none"
               />
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={poster}
-                alt=""
+                alt={title}
+                width={300}
+                height={450}
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="relative h-[88%] max-w-[46%] object-contain rounded-lg shadow-2xl border border-white/15"
               />

@@ -1143,6 +1143,11 @@ function PublicStorefrontInner({
                 key={activeHeroMovie.id}
                 src={activeHeroMovie.backdropUrl || activeHeroMovie.posterUrl}
                 alt={activeHeroMovie.title}
+                width={1280}
+                height={720}
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${
                   activeHeroMovie.backdropUrl ? 'opacity-85' : 'opacity-45 blur-md scale-110'
@@ -1302,8 +1307,11 @@ function PublicStorefrontInner({
                           <img
                             src={movie.backdropUrl || movie.posterUrl}
                             alt={movie.title}
+                            width={480}
+                            height={270}
                             referrerPolicy="no-referrer"
                             loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-300"
                           />
                         )}

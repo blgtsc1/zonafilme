@@ -567,6 +567,10 @@ export function SiteHeader({
                               <img
                                 src={item.posterUrl}
                                 alt=""
+                                width={32}
+                                height={48}
+                                loading="lazy"
+                                decoding="async"
                                 referrerPolicy="no-referrer"
                                 className="w-full h-full object-cover"
                               />

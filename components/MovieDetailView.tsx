@@ -484,9 +484,22 @@ export function MovieDetailView({
     const matched = others.filter((m) =>
       m.genres.some((g) => genreSet.has(g.toLowerCase()))
     );
-    const pool = matched.length >= 2 ? matched : others;
-    return pool.slice(0, 8);
+    if (matched.length >= 7) return matched.slice(0, 8);
+    const matchedSlugs = new Set(matched.map((m) => m.slug));
+    const filler = others.filter((m) => !matchedSlugs.has(m.slug));
+    return [...matched, ...filler].slice(0, 8);
   }, [movie, allMovies]);
+
+  const primaryGenre = useMemo(
+    () => movie.genres.find((g) => !isEroticMovie({ genres: [g] })) || movie.genres[0] || '',
+    [movie.genres]
+  );
+  const primaryGenreHref = useMemo(() => {
+    if (!primaryGenre) return '/';
+    return isEroticMovie({ genres: [primaryGenre] })
+      ? '/adult-zone'
+      : `/gen/${encodeURIComponent(genreToSlug(primaryGenre))}`;
+  }, [primaryGenre]);
 
   const nextUpMovie = similarMovies[0] ?? null;
   const moreSimilar = similarMovies.length > 1 ? similarMovies.slice(1, 7) : similarMovies;
@@ -528,6 +541,12 @@ export function MovieDetailView({
               <img
                 src={movie.backdropUrl || movie.posterUrl}
                 alt={movie.title}
+                width={1280}
+                height={720}
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
+                referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover opacity-25 blur-xl scale-110 pointer-events-none select-none"
               />
             )}
@@ -627,8 +646,34 @@ export function MovieDetailView({
         )}
       </section>
 
-      {/* Title, Badges & Genre Pills (SiteFilme Layout) */}
+      {/* Title, Breadcrumbs, Badges & Genre Pills (SiteFilme Layout) */}
       <section className="space-y-3.5">
+        {!onSelectMovie && (
+          <nav
+            aria-label="Breadcrumb"
+            className="flex items-center flex-wrap gap-1.5 text-xs text-[var(--zf-muted)]"
+          >
+            <Link href="/" className="hover:text-[var(--zf-accent-text)] transition-colors">
+              Acasă
+            </Link>
+            {primaryGenre && (
+              <>
+                <span aria-hidden="true">/</span>
+                <Link
+                  href={primaryGenreHref}
+                  className="hover:text-[var(--zf-accent-text)] transition-colors"
+                >
+                  {primaryGenre}
+                </Link>
+              </>
+            )}
+            <span aria-hidden="true">/</span>
+            <span className="text-[var(--zf-text-soft)] font-medium truncate max-w-[260px] sm:max-w-none">
+              {formatDisplayTitle(movie.title, movie.year)}
+            </span>
+          </nav>
+        )}
+
         <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--zf-text)] [text-wrap:balance]">
           {formatDisplayTitle(movie.title, movie.year)}
         </h1>
@@ -1004,10 +1049,21 @@ export function MovieDetailView({
 
       {/* Filme asemănătoare */}
       {moreSimilar.length > 0 && (
-        <section className="space-y-3.5">
-          <h2 className="font-display text-base sm:text-lg font-bold text-[var(--zf-text)]">
-            Filme asemănătoare
-          </h2>
+        <section aria-label="Filme asemănătoare și recomandate" className="space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-base sm:text-lg font-bold text-[var(--zf-text)]">
+              Filme asemănătoare
+            </h2>
+            {!onSelectMovie && primaryGenre && (
+              <Link
+                href={primaryGenreHref}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[var(--zf-accent-text)] hover:underline whitespace-nowrap"
+              >
+                Vezi toate din {primaryGenre}
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            )}
+          </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3.5">
             {moreSimilar.map((item) => {
               const cardBody = (

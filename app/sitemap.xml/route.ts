@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { genreToSlug } from '@/lib/genreSlug';
+import { isEroticMovie } from '@/lib/movieTypes';
 import { listPublishedSeries } from '@/lib/seriesStore';
 import { escapeXml, fetchPublicCatalogServer, SITE_URL } from '@/lib/serverCatalog';
 
@@ -26,6 +27,7 @@ export async function GET() {
 
   const seenGenreSlugs = new Set<string>();
   for (const g of genres) {
+    if (isEroticMovie({ genres: [g.name] })) continue;
     const slug = genreToSlug(g.name);
     if (slug && !seenGenreSlugs.has(slug)) {
       seenGenreSlugs.add(slug);
@@ -38,8 +40,9 @@ export async function GET() {
     }
   }
 
-  for (const s of series.slice(0, 200)) {
-    const lastmod = s.updatedAt ? new Date(s.updatedAt).toISOString().slice(0, 10) : today;
+  for (const s of series.slice(0, 5000)) {
+    const rawDate = s.updatedAt ? new Date(s.updatedAt).toISOString().slice(0, 10) : today;
+    const lastmod = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : today;
     entries.push({
       loc: `${SITE_URL}/seriale/${encodeURIComponent(s.slug)}`,
       lastmod,
@@ -48,8 +51,9 @@ export async function GET() {
     });
   }
 
-  for (const movie of movies.slice(0, 200)) {
-    const lastmod = movie.updatedAtIso ? movie.updatedAtIso.slice(0, 10) : today;
+  for (const movie of movies.slice(0, 5000)) {
+    const rawDate = movie.updatedAtIso ? movie.updatedAtIso.slice(0, 10) : today;
+    const lastmod = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : today;
     entries.push({
       loc: `${SITE_URL}/film/${encodeURIComponent(movie.slug)}`,
       lastmod,

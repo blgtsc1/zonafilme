@@ -25,13 +25,21 @@ export async function GET() {
     '',
     'User-agent: *',
     'Allow: /',
+    'Allow: /_next/static/',
     'Disallow: /admin',
     'Disallow: /api/',
     '',
   ];
 
   for (const bot of AI_AND_SEARCH_BOTS) {
-    lines.push(`User-agent: ${bot}`, 'Allow: /', 'Disallow: /admin', 'Disallow: /api/', '');
+    lines.push(
+      `User-agent: ${bot}`,
+      'Allow: /',
+      'Allow: /_next/static/',
+      'Disallow: /admin',
+      'Disallow: /api/',
+      ''
+    );
   }
 
   lines.push(`Sitemap: ${SITE_URL}/sitemap.xml`, '');

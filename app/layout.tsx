@@ -20,7 +20,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: 'ZonaFilme — Filme Online Subtitrate în Română HD',
   description:
-    'Descoperă și vizionează filme online organizate pe genuri pe ZonaFilme — filtrare rapidă după gen, an și notă IMDb, topuri, comentarii, cereri de filme și player HLS.',
+    'Vizionează filme și seriale online subtitrate în română HD gratis pe ZonaFilme — filtrare după gen, an și notă IMDb, topuri, comentarii și player rapid.',
   keywords: [
     'ZonaFilme',
     'filme online',
@@ -102,7 +102,10 @@ const ENTITY_GRAPH_JSON_LD = {
       publisher: { '@id': `${SITE_URL}/#organization` },
       potentialAction: {
         '@type': 'SearchAction',
-        target: `${SITE_URL}/?q={search_term_string}`,
+        target: {
+          '@type': 'EntryPoint',
+          urlTemplate: `${SITE_URL}/?q={search_term_string}`,
+        },
         'query-input': 'required name=search_term_string',
       },
     },
