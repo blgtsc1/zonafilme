@@ -16,6 +16,7 @@ import {
   Star,
   Subtitles,
   Trash2,
+  Tv,
   X,
 } from 'lucide-react';
 import type { Movie, MovieStatus } from '@/lib/movieTypes';
@@ -28,9 +29,11 @@ interface MovieDashboardProps {
   movies: Movie[];
   subtitlesMap: Record<string, SubtitlePublicInfo>;
   loading: boolean;
+  syncingSilTv: boolean;
   togglingId: string | null;
   enrichingId: string | null;
   onRefresh: () => void;
+  onSyncSilTv: () => void;
   onOpenTmdbEnricher: () => void;
   onEnrichSingleMovie: (movie: Movie) => void;
   onManageSubtitle: (movie: Movie) => void;
@@ -44,9 +47,11 @@ export function MovieDashboard({
   movies,
   subtitlesMap,
   loading,
+  syncingSilTv,
   togglingId,
   enrichingId,
   onRefresh,
+  onSyncSilTv,
   onOpenTmdbEnricher,
   onEnrichSingleMovie,
   onManageSubtitle,
@@ -173,6 +178,21 @@ export function MovieDashboard({
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">TMDB auto</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onSyncSilTv}
+            disabled={loading || syncingSilTv || movies.length === 0}
+            title="Trimite toate filmele și subtitrările din ZonaFilme către siltv.eu"
+            className="h-10 px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            {syncingSilTv ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+            ) : (
+              <Tv className="w-3.5 h-3.5 text-sky-400" />
+            )}
+            <span>{syncingSilTv ? "Sincronizare..." : "Sincronizează pe SilTV"}</span>
           </button>
 
           <button

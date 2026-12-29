@@ -106,6 +106,7 @@ function AdminAppInner() {
   const [showTmdbEnricher, setShowTmdbEnricher] = useState(false);
   const [subtitleMovie, setSubtitleMovie] = useState<Movie | null>(null);
   const [moviesLoading, setMoviesLoading] = useState(false);
+  const [syncingSilTv, setSyncingSilTv] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formServerError, setFormServerError] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -548,15 +549,122 @@ function AdminAppInner() {
     setMobileMenuOpen(false);
   };
 
-  const handleSubtitleUpdated = useCallback((slug: string, sub: SubtitlePublicInfo | null) => {
-    const key = slug.trim().toLowerCase();
-    setSubtitlesMap((prev) => {
-      const next = { ...prev };
-      if (sub) next[key] = sub;
-      else delete next[key];
-      return next;
-    });
-  }, []);
+  const syncMoviesToSilTv = useCallback(
+    async (
+      moviePayloads: Array<{
+        title: string;
+        slug: string;
+        year: number | string;
+        genres: string[];
+        duration: number | string;
+        description: string;
+        cast: string;
+        posterUrl: string;
+        trailerUrl: string;
+        watchUrl: string;
+        rating: number | string;
+        status: string;
+      }>,
+      firebaseUser?: User | null
+    ): Promise<{ ok: boolean; skipped?: boolean; message?: string; error?: string }> => {
+      const activeUser = firebaseUser ?? auth.currentUser;
+      if (!activeUser || moviePayloads.length === 0) return { ok: false, skipped: true };
+      try {
+        const token = await activeUser.getIdToken();
+        const res = await fetch("/api/admin/sync-siltv", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ movies: moviePayloads }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          skipped?: boolean;
+          message?: string;
+          error?: string;
+        };
+        return {
+          ok: Boolean(res.ok && data.ok),
+          skipped: data.skipped,
+          message: data.message,
+          error: data.error,
+        };
+      } catch {
+        return { ok: false, error: "Nu s-a putut contacta serverul SilTV." };
+      }
+    },
+    []
+  );
+
+  const handleBulkSyncSilTv = useCallback(async () => {
+    const syncable = movies.filter((m) => m.watchUrl.trim().length > 0);
+    if (syncable.length === 0) {
+      showToast("error", "Nu există filme cu link video pentru sincronizare pe SilTV.");
+      return;
+    }
+    setSyncingSilTv(true);
+    try {
+      const result = await syncMoviesToSilTv(
+        syncable.map((m) => ({
+          title: m.title,
+          slug: m.slug,
+          year: m.year,
+          genres: m.genres,
+          duration: m.duration,
+          description: m.description,
+          cast: m.cast,
+          posterUrl: m.posterUrl,
+          trailerUrl: m.trailerUrl,
+          watchUrl: m.watchUrl,
+          rating: m.rating,
+          status: m.status,
+        }))
+      );
+      if (result.ok) {
+        showToast("success", result.message || "Filmele au fost sincronizate pe SilTV.");
+      } else {
+        showToast("error", result.error || result.message || "Sincronizarea pe SilTV nu a reușit.");
+      }
+    } finally {
+      setSyncingSilTv(false);
+    }
+  }, [movies, showToast, syncMoviesToSilTv]);
+
+  const handleSubtitleUpdated = useCallback(
+    (slug: string, sub: SubtitlePublicInfo | null) => {
+      const key = slug.trim().toLowerCase();
+      setSubtitlesMap((prev) => {
+        const next = { ...prev };
+        if (sub) next[key] = sub;
+        else delete next[key];
+        return next;
+      });
+      if (sub) {
+        const target = movies.find((m) => m.slug.trim().toLowerCase() === key);
+        if (target && target.watchUrl.trim()) {
+          void syncMoviesToSilTv([
+            {
+              title: target.title,
+              slug: target.slug,
+              year: target.year,
+              genres: target.genres,
+              duration: target.duration,
+              description: target.description,
+              cast: target.cast,
+              posterUrl: target.posterUrl,
+              trailerUrl: target.trailerUrl,
+              watchUrl: target.watchUrl,
+              rating: target.rating,
+              status: target.status,
+            },
+          ]);
+        }
+      }
+    },
+    [movies, syncMoviesToSilTv]
+  );
 
   const updateSiteConfigRemote = useCallback(
     async (patch: { defaultTheme?: SiteTheme; autoPushOnNewMovie?: boolean }) => {
@@ -715,6 +823,31 @@ function AdminAppInner() {
         }
       }
 
+      if (data.watchUrl.trim()) {
+        const syncRes = await syncMoviesToSilTv(
+          [
+            {
+              title: data.title.trim(),
+              slug: data.slug,
+              year: data.year,
+              genres: data.genres,
+              duration: data.duration,
+              description: data.description,
+              cast: data.cast,
+              posterUrl: data.posterUrl,
+              trailerUrl: data.trailerUrl,
+              watchUrl: data.watchUrl.trim(),
+              rating: data.rating,
+              status: data.status,
+            },
+          ],
+          user
+        );
+        if (syncRes.ok) {
+          successMsg += " Sincronizat automat și pe SilTV.";
+        }
+      }
+
       void invalidateCatalogCache();
       showToast('success', successMsg);
       await loadMovies();
@@ -751,6 +884,24 @@ function AdminAppInner() {
       setMovies((prev) =>
         prev.map((m) => (m.id === movie.id ? { ...m, status: nextStatus } : m))
       );
+      if (movie.watchUrl.trim()) {
+        void syncMoviesToSilTv([
+          {
+            title: movie.title,
+            slug: movie.slug,
+            year: movie.year,
+            genres: movie.genres,
+            duration: movie.duration,
+            description: movie.description,
+            cast: movie.cast,
+            posterUrl: movie.posterUrl,
+            trailerUrl: movie.trailerUrl,
+            watchUrl: movie.watchUrl,
+            rating: movie.rating,
+            status: nextStatus,
+          },
+        ]);
+      }
       void invalidateCatalogCache();
       showToast(
         'success',
@@ -1226,9 +1377,11 @@ function AdminAppInner() {
               movies={movies}
               subtitlesMap={subtitlesMap}
               loading={moviesLoading}
+              syncingSilTv={syncingSilTv}
               togglingId={togglingId}
               enrichingId={enrichingId}
               onRefresh={loadMovies}
+              onSyncSilTv={handleBulkSyncSilTv}
               onOpenTmdbEnricher={() => setShowTmdbEnricher(true)}
               onEnrichSingleMovie={handleEnrichSingleMovie}
               onManageSubtitle={setSubtitleMovie}
