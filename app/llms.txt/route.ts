@@ -30,7 +30,7 @@ export async function GET() {
     '',
     '## Secțiuni principale',
     `- [Catalog Filme](${SITE_URL}/): Vitrină publică cu filtrare avansată (gen, an, IMDb minim, ordonare), topuri (cele mai vizionate & apreciate), favorite și istoric.`,
-    `- [Filme Erotice (18+)](${SITE_URL}/erotice): Secțiune separată 18+ cu redare video exclusiv pentru utilizatorii autentificați.`,
+    `- [Adult Zone (18+)](${SITE_URL}/adult-zone): Secțiune separată 18+ cu redare video exclusiv pentru utilizatorii autentificați.`,
     `- [Cere un film](${SITE_URL}/cere-film): Secțiune publică unde vizitatorii pot propune și vota filme noi pentru catalog.`,
     `- [Flux RSS 2.0](${SITE_URL}/rss.xml): Actualizări automate cu ultimele filme publicate în catalog.`,
     `- [Sitemap XML](${SITE_URL}/sitemap.xml): Index XML complet al paginilor publice și fișelor de filme.`,

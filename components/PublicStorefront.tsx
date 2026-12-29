@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ChevronDown,
   ChevronLeft,
@@ -231,6 +231,7 @@ function PublicStorefrontInner({
 }: PublicStorefrontProps) {
   const isEroticSection = sectionMode === 'erotic';
   const { user, loading: authLoading, openAuthModal } = useUserAuth();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const hasInitialMovies = Array.isArray(initialMovies) && initialMovies.length > 0;
 
@@ -920,8 +921,11 @@ function PublicStorefrontInner({
     setSearchQuery('');
     setCurrentPage(1);
     setCatalogSuggestOpen(false);
-    if (typeof window !== 'undefined' && window.location.search) {
-      window.history.replaceState(null, '', window.location.pathname);
+    if (typeof window !== 'undefined') {
+      if (window.location.search) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
@@ -939,8 +943,11 @@ function PublicStorefrontInner({
 
   const handleBottomTab = (tab: 'home' | 'genres' | 'top' | 'favorites' | 'history') => {
     if (tab === 'home') {
+      if (isEroticSection || isGenrePage) {
+        router.push('/');
+        return;
+      }
       resetAllFilters();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     if (tab === 'genres') {
@@ -1062,7 +1069,7 @@ function PublicStorefrontInner({
       : viewMode === 'history'
         ? { eyebrow: 'VIZIONATE RECENT', title: 'Istoric vizionări' }
         : isEroticSection && activeGenre === 'Toate'
-          ? { eyebrow: 'SECȚIUNE 18+ · ACCES CU CONT', title: 'Filme Erotice (18+) Online' }
+          ? { eyebrow: 'ADULT ZONE · 18+ · ACCES CU CONT', title: 'Adult Zone (18+)' }
           : activeGenre !== 'Toate'
             ? { eyebrow: 'CATEGORIE', title: `Filme ${activeGenre} subtitrate în română` }
             : { eyebrow: 'CATALOG COMPLET', title: 'Descoperă și filtrează filme' };
@@ -1072,7 +1079,7 @@ function PublicStorefrontInner({
       <SiteHeader
         searchQuery={searchQuery}
         onSearchChange={setSearchCumulative}
-        onResetHome={isGenrePage ? undefined : resetAllFilters}
+        onResetHome={isGenrePage || isEroticSection ? undefined : resetAllFilters}
         activeNav={activeNavTab}
       />
 
@@ -1085,14 +1092,14 @@ function PublicStorefrontInner({
               <div className="inline-flex items-center gap-2">
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-extrabold uppercase tracking-wider">
                   <Lock className="w-3 h-3" />
-                  Secțiune 18+
+                  Adult Zone · 18+
                 </span>
                 <span className="text-xs font-medium text-rose-200/80">
                   Acces restricționat · Doar cu cont gratuit
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                Poți răsfoi descrierile și ratingurile fără cont, însă redarea video a filmelor erotice (18+) este disponibilă exclusiv utilizatorilor autentificați.
+                Poți răsfoi descrierile și ratingurile fără cont, însă redarea video din Adult Zone (18+) este disponibilă exclusiv utilizatorilor autentificați.
               </p>
             </div>
             {!authLoading && (

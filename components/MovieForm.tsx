@@ -423,7 +423,7 @@ export function MovieForm({
                 )}
               </span>
               <span className="block text-[11px] text-zinc-400 leading-snug">
-                Apare exclusiv în secțiunea Erotice (/erotice) și cere cont gratuit la Play. Informațiile IMDb/TMDB și subtitrarea se preiau automat.
+                Apare exclusiv în secțiunea Adult Zone (/adult-zone) și cere cont gratuit la Play. Informațiile IMDb/TMDB și subtitrarea se preiau automat.
               </span>
             </span>
           </label>

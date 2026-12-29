@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
   const user = await verifyFirebaseUser(req);
   if (!user) {
     return NextResponse.json(
-      { error: 'Autentificare necesară pentru a reda filmele Erotice (18+).' },
+      { error: 'Autentificare necesară pentru a reda filmele din Adult Zone (18+).' },
       { status: 401, headers: { 'Cache-Control': 'private, no-store' } }
     );
   }

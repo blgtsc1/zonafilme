@@ -227,13 +227,18 @@ export function SiteHeader({
     <header className="sticky top-0 z-40 border-b border-[var(--zf-border)] bg-[var(--zf-header-bg)] backdrop-blur-md">
       <div className="max-w-[1280px] mx-auto h-14 sm:h-16 px-3 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-3">
         {onResetHome ? (
-          <button
-            type="button"
-            onClick={onResetHome}
+          <Link
+            href="/"
+            onClick={(e) => {
+              if (typeof window !== 'undefined' && window.location.pathname === '/') {
+                e.preventDefault();
+                onResetHome();
+              }
+            }}
             className="cursor-pointer shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5b800] rounded-lg"
           >
             <BrandMark compact />
-          </button>
+          </Link>
         ) : (
           <Link
             href="/"
@@ -251,7 +256,7 @@ export function SiteHeader({
           <Link
             href="/"
             onClick={(e) => {
-              if (onResetHome) {
+              if (onResetHome && typeof window !== 'undefined' && window.location.pathname === '/') {
                 e.preventDefault();
                 onResetHome();
               }
@@ -272,13 +277,13 @@ export function SiteHeader({
             Seriale
           </Link>
           <Link
-            href="/erotice"
+            href="/adult-zone"
             className={`inline-flex items-center gap-1 transition-colors hover:text-rose-400 ${
               activeNav === 'erotic' ? 'text-rose-400 font-semibold' : ''
             }`}
           >
             <Flame className="w-3.5 h-3.5 text-rose-500" />
-            <span>Erotice</span>
+            <span>Adult Zone</span>
             <span className="px-1 py-0.5 rounded bg-rose-600/20 border border-rose-500/40 text-rose-300 text-[9px] font-extrabold leading-none">
               18+
             </span>
@@ -353,16 +358,16 @@ export function SiteHeader({
         {/* Right utility actions */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <Link
-            href="/erotice"
-            title="Secțiunea Erotice (18+)"
-            className={`lg:hidden inline-flex items-center gap-1 px-2 h-9 rounded-full text-[11px] font-bold border transition-colors whitespace-nowrap shrink-0 ${
+            href="/adult-zone"
+            title="Adult Zone (18+)"
+            className={`lg:hidden inline-flex items-center gap-1 px-2 h-9 rounded-full text-[10px] sm:text-[11px] font-bold border transition-colors whitespace-nowrap shrink-0 ${
               activeNav === 'erotic'
                 ? 'bg-rose-600 text-white border-rose-500'
                 : 'bg-[var(--zf-surface)] text-rose-300 border-rose-500/35 hover:border-rose-500'
             }`}
           >
             <Lock className="w-3 h-3 shrink-0" />
-            <span>18+</span>
+            <span>Adult Zone</span>
           </Link>
 
           <Link
@@ -817,8 +822,8 @@ export function SiteFooter() {
                 </Link>
               </li>
               <li>
-                <Link href="/erotice" className="hover:text-rose-400 transition-colors">
-                  Erotice (18+)
+                <Link href="/adult-zone" className="hover:text-rose-400 transition-colors">
+                  Adult Zone (18+)
                 </Link>
               </li>
               <li>

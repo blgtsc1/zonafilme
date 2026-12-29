@@ -543,7 +543,7 @@ export function MovieDetailView({
                 Conectează-te pentru a reda „{movie.title}”
               </h2>
               <p className="mt-1.5 text-xs sm:text-sm text-zinc-300 max-w-md leading-relaxed">
-                Filmele din secțiunea Erotice (18+) pot fi vizionate doar de utilizatorii autentificați. Contul este gratuit și durează câteva secunde.
+                Filmele din secțiunea Adult Zone (18+) pot fi vizionate doar de utilizatorii autentificați. Contul este gratuit și durează câteva secunde.
               </p>
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                 <button
