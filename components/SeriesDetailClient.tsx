@@ -153,28 +153,17 @@ export function SeriesDetailClient({
     }
   }, [series.slug, series.episodes, initialSeason, initialEpisode]);
 
-  // Fetch per-episode subtitle automatically
+  // Fetch per-episode subtitle automatically (lookup first for offsetSec & label, fallback to ep.subtitleUrl)
   useEffect(() => {
     let active = true;
-    setExternalSubtitle(null);
-    if (!activeEpisode) return;
-
-    if (activeEpisode.subtitleUrl) {
-      setExternalSubtitle({
-        slug: getEpisodeSubtitleSlug(
-          series.slug,
-          activeEpisode.seasonNumber,
-          activeEpisode.episodeNumber
-        ),
-        url: activeEpisode.subtitleUrl,
-        language: 'ro',
-        label: 'Română',
-        source: 'manual',
-        releaseName: '',
-        offsetSec: 0,
-        updatedAt: series.updatedAt,
-      });
-      return;
+    const clearTimer = window.setTimeout(() => {
+      if (active) setExternalSubtitle(null);
+    }, 0);
+    if (!activeEpisode) {
+      return () => {
+        active = false;
+        window.clearTimeout(clearTimer);
+      };
     }
 
     const subSlug = getEpisodeSubtitleSlug(
@@ -186,16 +175,44 @@ export function SeriesDetailClient({
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { found?: boolean; subtitle?: SubtitlePublicInfo | null } | null) => {
         if (!active) return;
+        window.clearTimeout(clearTimer);
         if (data?.found && data.subtitle) {
           setExternalSubtitle(data.subtitle);
+        } else if (activeEpisode.subtitleUrl) {
+          setExternalSubtitle({
+            slug: subSlug,
+            url: activeEpisode.subtitleUrl,
+            language: 'ro',
+            label: 'Română',
+            source: 'manual',
+            releaseName: '',
+            offsetSec: 0,
+            updatedAt: series.updatedAt,
+          });
+        } else {
+          setExternalSubtitle(null);
         }
       })
       .catch(() => {
-        // ignore
+        if (!active) return;
+        window.clearTimeout(clearTimer);
+        if (activeEpisode.subtitleUrl) {
+          setExternalSubtitle({
+            slug: subSlug,
+            url: activeEpisode.subtitleUrl,
+            language: 'ro',
+            label: 'Română',
+            source: 'manual',
+            releaseName: '',
+            offsetSec: 0,
+            updatedAt: series.updatedAt,
+          });
+        }
       });
 
     return () => {
       active = false;
+      window.clearTimeout(clearTimer);
     };
   }, [activeEpisode, series.slug, series.updatedAt]);
 

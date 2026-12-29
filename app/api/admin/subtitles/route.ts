@@ -81,7 +81,18 @@ export async function POST(req: NextRequest) {
       const tmdbId = typeof body.tmdbId === 'string' ? body.tmdbId.trim() : '';
       const year = Number(body.year) || undefined;
       const includeEnglish = body.includeEnglish !== false;
-      const result = await searchOnlineSubtitles({ title, tmdbId, year, includeEnglish });
+      const mediaType = body.mediaType === 'tv' ? 'tv' : 'movie';
+      const seasonNumber = Number(body.seasonNumber) > 0 ? Math.trunc(Number(body.seasonNumber)) : undefined;
+      const episodeNumber = Number(body.episodeNumber) > 0 ? Math.trunc(Number(body.episodeNumber)) : undefined;
+      const result = await searchOnlineSubtitles({
+        title,
+        tmdbId,
+        year,
+        includeEnglish,
+        mediaType,
+        seasonNumber,
+        episodeNumber,
+      });
       return NextResponse.json({ ok: true, ...result }, { status: 200 });
     }
 
@@ -145,6 +156,9 @@ export async function POST(req: NextRequest) {
       const tmdbId = typeof body.tmdbId === 'string' ? body.tmdbId.trim() : '';
       const year = Number(body.year) || undefined;
       const allowTranslateFallback = body.allowTranslateFallback !== false;
+      const mediaType = body.mediaType === 'tv' ? 'tv' : 'movie';
+      const seasonNumber = Number(body.seasonNumber) > 0 ? Math.trunc(Number(body.seasonNumber)) : undefined;
+      const episodeNumber = Number(body.episodeNumber) > 0 ? Math.trunc(Number(body.episodeNumber)) : undefined;
 
       if (!slug || (!tmdbId && !title)) {
         return NextResponse.json(
@@ -159,6 +173,9 @@ export async function POST(req: NextRequest) {
         title,
         year,
         allowTranslateFallback,
+        mediaType,
+        seasonNumber,
+        episodeNumber,
       });
       if (result.found) invalidatePublicCatalogCache();
 

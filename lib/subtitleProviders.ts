@@ -226,24 +226,35 @@ export async function resolveMovieIdentifiers(input: {
   imdbId?: string;
   title?: string;
   year?: number;
+  mediaType?: 'movie' | 'tv';
 }): Promise<{ tmdbId: string; imdbId: string }> {
+  const kind = input.mediaType === 'tv' ? 'tv' : 'movie';
   let tmdbId = (input.tmdbId || '').replace(/[^0-9]/g, '').trim();
   let imdbId = /^tt\d{5,12}$/i.test((input.imdbId || '').trim()) ? input.imdbId!.trim().toLowerCase() : '';
 
   if (!tmdbId && !imdbId && input.title?.trim()) {
     const cleanTitle = input.title.split(/\s+[–-]\s+/)[0].trim();
-    const yrParam = input.year && input.year > 1900 ? `&year=${input.year}` : '';
+    const yrKey = kind === 'tv' ? 'first_air_date_year' : 'year';
+    const yrParam = input.year && input.year > 1900 ? `&${yrKey}=${input.year}` : '';
     const search = await fetchTmdbJson(
-      `/search/movie?query=${encodeURIComponent(cleanTitle)}${yrParam}&language=en-US`
+      `/search/${kind}?query=${encodeURIComponent(cleanTitle)}${yrParam}&language=en-US`
     );
     const results = Array.isArray(search?.results) ? (search!.results as Array<{ id?: number }>) : [];
     if (results[0]?.id) {
       tmdbId = String(results[0].id);
+    } else if (yrParam) {
+      const retry = await fetchTmdbJson(
+        `/search/${kind}?query=${encodeURIComponent(cleanTitle)}&language=en-US`
+      );
+      const retryResults = Array.isArray(retry?.results) ? (retry!.results as Array<{ id?: number }>) : [];
+      if (retryResults[0]?.id) {
+        tmdbId = String(retryResults[0].id);
+      }
     }
   }
 
   if (tmdbId && !imdbId) {
-    const ext = await fetchTmdbJson(`/movie/${encodeURIComponent(tmdbId)}/external_ids`);
+    const ext = await fetchTmdbJson(`/${kind}/${encodeURIComponent(tmdbId)}/external_ids`);
     const rawImdb = typeof ext?.imdb_id === 'string' ? ext.imdb_id.trim().toLowerCase() : '';
     if (/^tt\d{5,12}$/.test(rawImdb)) imdbId = rawImdb;
   }
@@ -256,15 +267,35 @@ async function searchOpenSubtitlesApi(params: {
   imdbId: string;
   title: string;
   includeEnglish: boolean;
+  mediaType?: 'movie' | 'tv';
+  seasonNumber?: number;
+  episodeNumber?: number;
 }): Promise<OnlineSubtitleCandidate[]> {
   const apiKey = getOpenSubtitlesKey();
   if (!apiKey) return [];
 
+  const isTvEpisode =
+    params.mediaType === 'tv' &&
+    typeof params.seasonNumber === 'number' &&
+    params.seasonNumber > 0 &&
+    typeof params.episodeNumber === 'number' &&
+    params.episodeNumber > 0;
+
   const qs = new URLSearchParams();
-  if (params.tmdbId) qs.set('tmdb_id', params.tmdbId);
-  else if (params.imdbId) qs.set('imdb_id', params.imdbId.replace(/^tt/i, ''));
-  else if (params.title) qs.set('query', params.title);
-  else return [];
+  if (isTvEpisode) {
+    qs.set('type', 'episode');
+    qs.set('season_number', String(params.seasonNumber));
+    qs.set('episode_number', String(params.episodeNumber));
+    if (params.tmdbId) qs.set('parent_tmdb_id', params.tmdbId);
+    else if (params.imdbId) qs.set('parent_imdb_id', params.imdbId.replace(/^tt/i, ''));
+    else if (params.title) qs.set('query', params.title);
+    else return [];
+  } else {
+    if (params.tmdbId) qs.set('tmdb_id', params.tmdbId);
+    else if (params.imdbId) qs.set('imdb_id', params.imdbId.replace(/^tt/i, ''));
+    else if (params.title) qs.set('query', params.title);
+    else return [];
+  }
   qs.set('languages', params.includeEnglish ? 'ro,en' : 'ro');
   qs.set('order_by', 'download_count');
 
@@ -321,15 +352,29 @@ async function searchSubdlApi(params: {
   title: string;
   year?: number;
   includeEnglish: boolean;
+  mediaType?: 'movie' | 'tv';
+  seasonNumber?: number;
+  episodeNumber?: number;
 }): Promise<OnlineSubtitleCandidate[]> {
   const apiKey = getSubdlKey();
   if (!apiKey) return [];
 
+  const isTvEpisode =
+    params.mediaType === 'tv' &&
+    typeof params.seasonNumber === 'number' &&
+    params.seasonNumber > 0 &&
+    typeof params.episodeNumber === 'number' &&
+    params.episodeNumber > 0;
+
   const qs = new URLSearchParams();
   qs.set('api_key', apiKey);
-  qs.set('type', 'movie');
+  qs.set('type', isTvEpisode ? 'tv' : 'movie');
   qs.set('languages', params.includeEnglish ? 'RO,EN' : 'RO');
   qs.set('subs_per_page', '15');
+  if (isTvEpisode) {
+    qs.set('season_number', String(params.seasonNumber));
+    qs.set('episode_number', String(params.episodeNumber));
+  }
   if (params.tmdbId) qs.set('tmdb_id', params.tmdbId);
   else if (params.imdbId) qs.set('imdb_id', params.imdbId);
   else if (params.title) {
@@ -386,11 +431,25 @@ async function searchSubdlApi(params: {
 async function searchOpenSubtitlesPublic(params: {
   imdbId: string;
   includeEnglish: boolean;
+  mediaType?: 'movie' | 'tv';
+  seasonNumber?: number;
+  episodeNumber?: number;
 }): Promise<OnlineSubtitleCandidate[]> {
   if (!params.imdbId) return [];
+  const isTvEpisode =
+    params.mediaType === 'tv' &&
+    typeof params.seasonNumber === 'number' &&
+    params.seasonNumber > 0 &&
+    typeof params.episodeNumber === 'number' &&
+    params.episodeNumber > 0;
+  const endpoint = isTvEpisode
+    ? `https://opensubtitles-v3.strem.io/subtitles/series/${encodeURIComponent(
+        params.imdbId
+      )}:${params.seasonNumber}:${params.episodeNumber}.json`
+    : `https://opensubtitles-v3.strem.io/subtitles/movie/${encodeURIComponent(params.imdbId)}.json`;
   try {
     const res = await fetch(
-      `https://opensubtitles-v3.strem.io/subtitles/movie/${encodeURIComponent(params.imdbId)}.json`,
+      endpoint,
       {
         headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
         cache: 'no-store',
@@ -438,6 +497,9 @@ export async function searchOnlineSubtitles(input: {
   title?: string;
   year?: number;
   includeEnglish?: boolean;
+  mediaType?: 'movie' | 'tv';
+  seasonNumber?: number;
+  episodeNumber?: number;
 }): Promise<{
   tmdbId: string;
   imdbId: string;
@@ -445,13 +507,45 @@ export async function searchOnlineSubtitles(input: {
   providers: SubtitleProviderStatus;
 }> {
   const includeEnglish = input.includeEnglish !== false;
-  const { tmdbId, imdbId } = await resolveMovieIdentifiers(input);
+  const mediaType = input.mediaType === 'tv' ? 'tv' : 'movie';
+  const seasonNumber =
+    typeof input.seasonNumber === 'number' && input.seasonNumber > 0
+      ? Math.trunc(input.seasonNumber)
+      : undefined;
+  const episodeNumber =
+    typeof input.episodeNumber === 'number' && input.episodeNumber > 0
+      ? Math.trunc(input.episodeNumber)
+      : undefined;
+  const { tmdbId, imdbId } = await resolveMovieIdentifiers({ ...input, mediaType });
   const title = (input.title || '').split(/\s+[–-]\s+/)[0].trim();
 
   const [osApi, subdl, osPub] = await Promise.all([
-    searchOpenSubtitlesApi({ tmdbId, imdbId, title, includeEnglish }),
-    searchSubdlApi({ tmdbId, imdbId, title, year: input.year, includeEnglish }),
-    searchOpenSubtitlesPublic({ imdbId, includeEnglish }),
+    searchOpenSubtitlesApi({
+      tmdbId,
+      imdbId,
+      title,
+      includeEnglish,
+      mediaType,
+      seasonNumber,
+      episodeNumber,
+    }),
+    searchSubdlApi({
+      tmdbId,
+      imdbId,
+      title,
+      year: input.year,
+      includeEnglish,
+      mediaType,
+      seasonNumber,
+      episodeNumber,
+    }),
+    searchOpenSubtitlesPublic({
+      imdbId,
+      includeEnglish,
+      mediaType,
+      seasonNumber,
+      episodeNumber,
+    }),
   ]);
 
   const seen = new Set<string>();
@@ -623,6 +717,9 @@ export async function autoFetchAndSaveSubtitle(input: {
   title?: string;
   year?: number;
   allowTranslateFallback?: boolean;
+  mediaType?: 'movie' | 'tv';
+  seasonNumber?: number;
+  episodeNumber?: number;
 }): Promise<{
   found: boolean;
   subtitle: SubtitlePublicInfo | null;
@@ -636,6 +733,9 @@ export async function autoFetchAndSaveSubtitle(input: {
     title: input.title,
     year: input.year,
     includeEnglish: input.allowTranslateFallback !== false,
+    mediaType: input.mediaType,
+    seasonNumber: input.seasonNumber,
+    episodeNumber: input.episodeNumber,
   });
 
   const roCandidates = candidates.filter((c) => c.language === 'ro');

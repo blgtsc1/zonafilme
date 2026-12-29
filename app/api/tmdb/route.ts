@@ -166,6 +166,9 @@ interface TmdbMovieResponse {
   videos?: {
     results?: TmdbVideo[];
   };
+  external_ids?: {
+    imdb_id?: string | null;
+  };
 }
 
 async function fetchTmdb(path: string, apiKey: string): Promise<Response> {
@@ -366,7 +369,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const roRes = await fetchTmdb(
-      `/${tmdbKind}/${tmdbId}?language=ro-RO&append_to_response=credits,videos`,
+      `/${tmdbKind}/${tmdbId}?language=ro-RO&append_to_response=credits,videos,external_ids`,
       apiKey
     );
 
@@ -454,9 +457,39 @@ export async function GET(req: NextRequest) {
         ? Math.min(roData.runtime, 1000)
         : 0;
 
+    const reqSeason = Number(req.nextUrl.searchParams.get('season') || '0');
+    const reqEpisode = Number(req.nextUrl.searchParams.get('episode') || '0');
+    let episodeTitle = '';
+    let episodeDuration = 0;
+    if (isTv && reqSeason > 0 && reqEpisode > 0) {
+      try {
+        const epRes = await fetchTmdb(
+          `/tv/${tmdbId}/season/${Math.trunc(reqSeason)}/episode/${Math.trunc(reqEpisode)}?language=ro-RO`,
+          apiKey
+        );
+        if (epRes.ok) {
+          const epData = (await epRes.json()) as { name?: string; runtime?: number | null };
+          episodeTitle = String(epData?.name || '').trim().slice(0, 200);
+          episodeDuration =
+            typeof epData?.runtime === 'number' && epData.runtime > 0
+              ? Math.min(Math.trunc(epData.runtime), 1000)
+              : 0;
+        }
+      } catch {
+        // optional episode metadata
+      }
+    }
+
+    const imdbId =
+      typeof roData.external_ids?.imdb_id === 'string' &&
+      /^tt\d{5,12}$/i.test(roData.external_ids.imdb_id.trim())
+        ? roData.external_ids.imdb_id.trim().toLowerCase()
+        : '';
+
     return NextResponse.json({
       mediaType: tmdbKind,
       tmdbId: String(roData.id),
+      imdbId,
       title: resolvedTitle.slice(0, 200),
       year: parsedYear,
       genres,
@@ -486,6 +519,8 @@ export async function GET(req: NextRequest) {
         ? {
             numberOfSeasons: roData.number_of_seasons || 0,
             numberOfEpisodes: roData.number_of_episodes || 0,
+            ...(episodeTitle ? { episodeTitle } : {}),
+            ...(episodeDuration > 0 ? { episodeDuration } : {}),
           }
         : {}),
     });

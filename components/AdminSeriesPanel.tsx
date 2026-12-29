@@ -116,6 +116,7 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
   const [epUrl, setEpUrl] = useState('');
   const [epDuration, setEpDuration] = useState('');
   const [epSubFile, setEpSubFile] = useState<File | null>(null);
+  const [autoFetchEpSub, setAutoFetchEpSub] = useState(true);
   const [savingEp, setSavingEp] = useState(false);
   const [editingEpId, setEditingEpId] = useState<string | null>(null);
   const epSubInputRef = useRef<HTMLInputElement | null>(null);
@@ -125,10 +126,15 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
   const [bulkSeason, setBulkSeason] = useState('1');
   const [bulkStartEp, setBulkStartEp] = useState('1');
   const [bulkUrlsText, setBulkUrlsText] = useState('');
+  const [bulkAutoFetchSubs, setBulkAutoFetchSubs] = useState(true);
   const [bulkSaving, setBulkSaving] = useState(false);
 
-  // Quick subtitle upload for existing episode
+  // Quick subtitle & TMDB enrichment states
   const [uploadingSubEpId, setUploadingSubEpId] = useState<string | null>(null);
+  const [autoSubEpId, setAutoSubEpId] = useState<string | null>(null);
+  const [bulkSubProgress, setBulkSubProgress] = useState<string | null>(null);
+  const [enrichingSeriesId, setEnrichingSeriesId] = useState<string | null>(null);
+  const [bulkTmdbProgress, setBulkTmdbProgress] = useState<string | null>(null);
 
   const authHeaders = useCallback(async () => {
     const token = await user.getIdToken();
@@ -170,7 +176,14 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
   }, [user, onNotify, applyServerList]);
 
   useEffect(() => {
-    void loadSeries();
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (active) void loadSeries();
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [loadSeries]);
 
   const activeSeries = useMemo(
@@ -290,6 +303,212 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
     }));
   };
 
+  const fetchTmdbTvData = useCallback(
+    async (
+      queryOrId: string,
+      opts?: { year?: number; season?: number; episode?: number }
+    ): Promise<{
+      tmdbId?: string;
+      imdbId?: string;
+      title?: string;
+      year?: number;
+      genres?: string[];
+      description?: string;
+      cast?: string;
+      posterUrl?: string;
+      backdropUrl?: string;
+      trailerUrl?: string;
+      rating?: number;
+      episodeTitle?: string;
+      episodeDuration?: number;
+    } | null> => {
+      const raw = queryOrId.trim();
+      if (!raw) return null;
+      try {
+        const token = await user.getIdToken();
+        const isIdOrUrl = /^\d+$/.test(raw) || raw.includes('themoviedb.org');
+        const params = new URLSearchParams({ mediaType: 'tv' });
+        if (isIdOrUrl) params.set('input', raw);
+        else params.set('query', raw);
+        if (opts?.year && opts.year > 1900) params.set('year', String(opts.year));
+        if (opts?.season && opts.season > 0) params.set('season', String(opts.season));
+        if (opts?.episode && opts.episode > 0) params.set('episode', String(opts.episode));
+
+        const res = await fetch(`/api/tmdb?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as {
+          tmdbId?: string;
+          imdbId?: string;
+          title?: string;
+          year?: number;
+          genres?: string[];
+          description?: string;
+          cast?: string;
+          posterUrl?: string;
+          backdropUrl?: string;
+          trailerUrl?: string;
+          rating?: number;
+          episodeTitle?: string;
+          episodeDuration?: number;
+        };
+      } catch {
+        return null;
+      }
+    },
+    [user]
+  );
+
+  const autoFetchEpisodeSubtitle = useCallback(
+    async (
+      series: SeriesRecord,
+      seasonNum: number,
+      episodeNum: number
+    ): Promise<{ url: string; providerLabel: string; translated: boolean } | null> => {
+      try {
+        const headers = await authHeaders();
+        const subSlug = getEpisodeSubtitleSlug(series.slug, seasonNum, episodeNum);
+        const res = await fetch('/api/admin/subtitles', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            action: 'auto_fetch',
+            slug: subSlug,
+            tmdbId: series.tmdbId || '',
+            title: series.title,
+            year: series.year || undefined,
+            mediaType: 'tv',
+            seasonNumber: seasonNum,
+            episodeNumber: episodeNum,
+            allowTranslateFallback: true,
+          }),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          found?: boolean;
+          subtitle?: { url?: string } | null;
+          providerLabel?: string;
+          translated?: boolean;
+        };
+        if (data.found && data.subtitle?.url) {
+          return {
+            url: data.subtitle.url,
+            providerLabel: data.providerLabel || 'online',
+            translated: Boolean(data.translated),
+          };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
+    [authHeaders]
+  );
+
+  const handleEnrichSingleSeriesTmdb = async (series: SeriesRecord) => {
+    setEnrichingSeriesId(series.id);
+    try {
+      const data = await fetchTmdbTvData(series.tmdbId || series.title, { year: series.year });
+      if (!data) {
+        onNotify('error', `Nu s-au găsit date TMDB pentru serialul „${series.title}”.`);
+        return;
+      }
+      const headers = await authHeaders();
+      const res = await fetch('/api/admin/series', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          action: 'updateSeries',
+          id: series.id,
+          title: series.title || data.title,
+          slug: series.slug,
+          year: data.year || series.year,
+          rating: data.rating && data.rating > 0 ? data.rating : series.rating,
+          genres: Array.isArray(data.genres) && data.genres.length > 0 ? data.genres : series.genres,
+          description: data.description || series.description,
+          cast: data.cast || series.cast,
+          posterUrl: data.posterUrl || series.posterUrl,
+          backdropUrl: data.backdropUrl || series.backdropUrl,
+          trailerUrl: series.trailerUrl || data.trailerUrl || '',
+          tmdbId: data.tmdbId || series.tmdbId || '',
+          status: series.status,
+        }),
+      });
+      const saved = (await res.json()) as { series?: SeriesRecord[]; error?: string };
+      if (!res.ok) {
+        onNotify('error', saved.error || 'Nu s-au putut salva datele TMDB.');
+        return;
+      }
+      if (Array.isArray(saved.series)) applyServerList(saved.series);
+      onNotify(
+        'success',
+        `TMDB actualizat pentru „${series.title}”${data.rating ? ` · ★ ${data.rating}` : ''}${data.year ? ` (${data.year})` : ''}.`
+      );
+    } finally {
+      setEnrichingSeriesId(null);
+    }
+  };
+
+  const handleBulkEnrichSeriesTmdb = async () => {
+    const targets = seriesList.filter(
+      (s) => !s.rating || !s.posterUrl || !s.description || !s.tmdbId || !s.cast
+    );
+    if (targets.length === 0) {
+      onNotify('success', 'Toate serialele au deja informațiile TMDB / IMDb completate.');
+      return;
+    }
+    let updated = 0;
+    let failed = 0;
+    try {
+      const headers = await authHeaders();
+      for (let i = 0; i < targets.length; i++) {
+        const s = targets[i];
+        setBulkTmdbProgress(`${i + 1}/${targets.length}`);
+        const data = await fetchTmdbTvData(s.tmdbId || s.title, { year: s.year });
+        if (!data) {
+          failed += 1;
+          continue;
+        }
+        const res = await fetch('/api/admin/series', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            action: 'updateSeries',
+            id: s.id,
+            title: s.title || data.title,
+            slug: s.slug,
+            year: data.year || s.year,
+            rating: data.rating && data.rating > 0 ? data.rating : s.rating,
+            genres: Array.isArray(data.genres) && data.genres.length > 0 ? data.genres : s.genres,
+            description: data.description || s.description,
+            cast: data.cast || s.cast,
+            posterUrl: data.posterUrl || s.posterUrl,
+            backdropUrl: data.backdropUrl || s.backdropUrl,
+            trailerUrl: s.trailerUrl || data.trailerUrl || '',
+            tmdbId: data.tmdbId || s.tmdbId || '',
+            status: s.status,
+          }),
+        });
+        const saved = (await res.json().catch(() => null)) as { series?: SeriesRecord[] } | null;
+        if (res.ok && Array.isArray(saved?.series)) {
+          applyServerList(saved.series);
+          updated += 1;
+        } else {
+          failed += 1;
+        }
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      onNotify(
+        'success',
+        `TMDB Seriale: ${updated} actualizate${failed > 0 ? `, ${failed} negăsite` : ''}.`
+      );
+    } finally {
+      setBulkTmdbProgress(null);
+    }
+  };
+
   const handleSaveSeries = async (e: React.FormEvent, goToEpisodesAfter = false) => {
     e.preventDefault();
     if (!draft.title.trim()) {
@@ -299,26 +518,64 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
 
     setSavingSeries(true);
     try {
+      // Auto-enrich missing IMDb/TMDB info on save if user didn't click Importă din TMDB manually
+      let finalDraft = { ...draft };
+      let autoEnrichedNote = '';
+      const missingCoreTmdb =
+        !finalDraft.posterUrl.trim() ||
+        !finalDraft.description.trim() ||
+        !finalDraft.rating.trim() ||
+        !finalDraft.tmdbId.trim();
+      if (missingCoreTmdb) {
+        const autoTmdb = await fetchTmdbTvData(finalDraft.tmdbId.trim() || finalDraft.title.trim());
+        if (autoTmdb) {
+          finalDraft = {
+            ...finalDraft,
+            year:
+              finalDraft.year && Number(finalDraft.year) !== new Date().getFullYear()
+                ? finalDraft.year
+                : autoTmdb.year
+                  ? String(autoTmdb.year)
+                  : finalDraft.year,
+            rating:
+              finalDraft.rating.trim() || (autoTmdb.rating ? String(autoTmdb.rating) : ''),
+            genres:
+              finalDraft.genres.length > 0
+                ? finalDraft.genres
+                : Array.isArray(autoTmdb.genres)
+                  ? autoTmdb.genres
+                  : [],
+            description: finalDraft.description.trim() || autoTmdb.description || '',
+            cast: finalDraft.cast.trim() || autoTmdb.cast || '',
+            posterUrl: finalDraft.posterUrl.trim() || autoTmdb.posterUrl || '',
+            backdropUrl: finalDraft.backdropUrl.trim() || autoTmdb.backdropUrl || '',
+            trailerUrl: finalDraft.trailerUrl.trim() || autoTmdb.trailerUrl || '',
+            tmdbId: finalDraft.tmdbId.trim() || autoTmdb.tmdbId || '',
+          };
+          autoEnrichedNote = ' (+ info TMDB/IMDb completate automat)';
+        }
+      }
+
       const headers = await authHeaders();
-      const action = draft.id ? 'updateSeries' : 'createSeries';
+      const action = finalDraft.id ? 'updateSeries' : 'createSeries';
       const res = await fetch('/api/admin/series', {
         method: 'POST',
         headers,
         body: JSON.stringify({
           action,
-          id: draft.id,
-          title: draft.title.trim(),
-          slug: draft.slug.trim() || slugifySeriesTitle(draft.title),
-          year: Number(draft.year) || new Date().getFullYear(),
-          rating: draft.rating ? Number(draft.rating) : 0,
-          genres: draft.genres,
-          description: draft.description.trim(),
-          cast: draft.cast.trim(),
-          posterUrl: draft.posterUrl.trim(),
-          backdropUrl: draft.backdropUrl.trim(),
-          trailerUrl: draft.trailerUrl.trim(),
-          tmdbId: draft.tmdbId.trim(),
-          status: draft.status,
+          id: finalDraft.id,
+          title: finalDraft.title.trim(),
+          slug: finalDraft.slug.trim() || slugifySeriesTitle(finalDraft.title),
+          year: Number(finalDraft.year) || new Date().getFullYear(),
+          rating: finalDraft.rating ? Number(finalDraft.rating) : 0,
+          genres: finalDraft.genres,
+          description: finalDraft.description.trim(),
+          cast: finalDraft.cast.trim(),
+          posterUrl: finalDraft.posterUrl.trim(),
+          backdropUrl: finalDraft.backdropUrl.trim(),
+          trailerUrl: finalDraft.trailerUrl.trim(),
+          tmdbId: finalDraft.tmdbId.trim(),
+          status: finalDraft.status,
         }),
       });
       const data = (await res.json()) as {
@@ -333,7 +590,7 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
         return;
       }
       if (Array.isArray(data.series)) applyServerList(data.series);
-      onNotify('success', data.message || 'Serialul a fost salvat.');
+      onNotify('success', (data.message || 'Serialul a fost salvat.') + autoEnrichedNote);
 
       if (goToEpisodesAfter && data.item) {
         openEpisodesWorkspace(data.item);
@@ -448,9 +705,38 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
     setSavingEp(true);
     try {
       let uploadedSubUrl: string | undefined;
+      let subNote = '';
       if (epSubFile) {
         const resUrl = await uploadSubtitleForEpisode(activeSeries, sNum, eNum, epSubFile);
-        if (resUrl) uploadedSubUrl = resUrl;
+        if (resUrl) {
+          uploadedSubUrl = resUrl;
+          subNote = ' Subtitrarea a fost atașată.';
+        }
+      } else if (autoFetchEpSub) {
+        const autoSub = await autoFetchEpisodeSubtitle(activeSeries, sNum, eNum);
+        if (autoSub) {
+          uploadedSubUrl = autoSub.url;
+          subNote = ` Subtitrare RO atașată automat (${autoSub.providerLabel}).`;
+        } else {
+          subNote = ' (Nu s-a găsit subtitrare online — o poți încărca manual cu butonul SUB.)';
+        }
+      }
+
+      // Auto-fill episode title & duration from TMDB if left blank
+      let resolvedEpTitle = epTitle.trim();
+      let resolvedEpDuration = epDuration ? Number(epDuration) : 0;
+      if (!resolvedEpTitle || !resolvedEpDuration) {
+        const epTmdb = await fetchTmdbTvData(activeSeries.tmdbId || activeSeries.title, {
+          year: activeSeries.year,
+          season: sNum,
+          episode: eNum,
+        });
+        if (epTmdb) {
+          if (!resolvedEpTitle && epTmdb.episodeTitle) resolvedEpTitle = epTmdb.episodeTitle;
+          if (!resolvedEpDuration && epTmdb.episodeDuration) {
+            resolvedEpDuration = epTmdb.episodeDuration;
+          }
+        }
       }
 
       const headers = await authHeaders();
@@ -464,9 +750,9 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
           ...(editingEpId ? { episodeId: editingEpId } : {}),
           seasonNumber: sNum,
           episodeNumber: eNum,
-          title: epTitle.trim(),
+          title: resolvedEpTitle,
           watchUrl: epUrl.trim(),
-          duration: epDuration ? Number(epDuration) : 0,
+          duration: resolvedEpDuration,
           ...(uploadedSubUrl ? { subtitleUrl: uploadedSubUrl } : {}),
         }),
       });
@@ -491,14 +777,109 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
       setEpSubFile(null);
       setEditingEpId(null);
       if (epSubInputRef.current) epSubInputRef.current.value = '';
-      onNotify(
-        'success',
-        (data.message || 'Episod salvat.') + (uploadedSubUrl ? ' Subtitrarea a fost atașată.' : '')
-      );
+      onNotify('success', (data.message || 'Episod salvat.') + subNote);
     } catch {
       onNotify('error', 'Eroare de rețea la salvarea episodului.');
     } finally {
       setSavingEp(false);
+    }
+  };
+
+  const handleAutoSubForEpisode = async (ep: EpisodeRecord) => {
+    if (!activeSeries) return;
+    setAutoSubEpId(ep.id);
+    try {
+      const autoSub = await autoFetchEpisodeSubtitle(
+        activeSeries,
+        ep.seasonNumber,
+        ep.episodeNumber
+      );
+      if (!autoSub) {
+        onNotify(
+          'error',
+          `Nu s-a găsit subtitrare online pentru ${formatSeasonEpisodeCode(
+            ep.seasonNumber,
+            ep.episodeNumber
+          )}.`
+        );
+        return;
+      }
+      const headers = await authHeaders();
+      const res = await fetch('/api/admin/series', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          action: 'updateEpisode',
+          seriesId: activeSeries.id,
+          episodeId: ep.id,
+          subtitleUrl: autoSub.url,
+        }),
+      });
+      const data = (await res.json()) as { series?: SeriesRecord[] };
+      if (res.ok && Array.isArray(data.series)) {
+        applyServerList(data.series);
+        onNotify(
+          'success',
+          `Subtitrare RO atașată automat pentru ${formatSeasonEpisodeCode(
+            ep.seasonNumber,
+            ep.episodeNumber
+          )} (${autoSub.providerLabel}).`
+        );
+      }
+    } finally {
+      setAutoSubEpId(null);
+    }
+  };
+
+  const handleBulkAutoSubtitles = async (targetSeries?: SeriesRecord, onlyEpisodes?: EpisodeRecord[]) => {
+    const seriesObj = targetSeries || activeSeries;
+    if (!seriesObj) return;
+    const targets = (onlyEpisodes || seriesObj.episodes).filter((ep) => !ep.subtitleUrl);
+    if (targets.length === 0) {
+      onNotify('success', 'Toate episoadele acestui serial au deja subtitrări atașate.');
+      return;
+    }
+
+    let foundCount = 0;
+    try {
+      const headers = await authHeaders();
+      for (let i = 0; i < targets.length; i++) {
+        const ep = targets[i];
+        setBulkSubProgress(
+          `${formatSeasonEpisodeCode(ep.seasonNumber, ep.episodeNumber)} (${i + 1}/${targets.length})`
+        );
+        const autoSub = await autoFetchEpisodeSubtitle(
+          seriesObj,
+          ep.seasonNumber,
+          ep.episodeNumber
+        );
+        if (autoSub) {
+          const res = await fetch('/api/admin/series', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              action: 'updateEpisode',
+              seriesId: seriesObj.id,
+              episodeId: ep.id,
+              subtitleUrl: autoSub.url,
+            }),
+          });
+          const data = (await res.json().catch(() => null)) as { series?: SeriesRecord[] } | null;
+          if (res.ok && Array.isArray(data?.series)) {
+            applyServerList(data.series);
+            foundCount += 1;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 350));
+      }
+      onNotify(
+        foundCount > 0 ? 'success' : 'error',
+        foundCount > 0
+          ? `Subtitrări auto finalizate: ${foundCount}/${targets.length} episoade cu subtitrare RO atașată.`
+          : `Nu s-au găsit subtitrări online pentru cele ${targets.length} episoade verificate.`
+      );
+    } finally {
+      setBulkSubProgress(null);
     }
   };
 
@@ -549,6 +930,19 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
       setBulkUrlsText('');
       setBulkOpen(false);
       onNotify('success', data.message || `${urls.length} episoade adăugate.`);
+
+      if (bulkAutoFetchSubs && data.item) {
+        const addedEpisodes = data.item.episodes.filter(
+          (ep) =>
+            ep.seasonNumber === sNum &&
+            ep.episodeNumber >= startNum &&
+            ep.episodeNumber < startNum + urls.length &&
+            !ep.subtitleUrl
+        );
+        if (addedEpisodes.length > 0) {
+          void handleBulkAutoSubtitles(data.item, addedEpisodes);
+        }
+      }
     } catch {
       onNotify('error', 'Eroare la adăugarea multiplă.');
     } finally {
@@ -643,19 +1037,35 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
               Fiecare serial are propria pagină cu sezoane, episoade, player HLS și subtitrări.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setDraft(emptyDraft());
-              setSlugTouched(false);
-              setTmdbInput('');
-              setView('form');
-            }}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-sm font-bold transition-colors cursor-pointer shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Adaugă serial nou
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={Boolean(bulkTmdbProgress) || seriesList.length === 0}
+              onClick={handleBulkEnrichSeriesTmdb}
+              title="Completează automat notă IMDb, poster HD, descriere RO și actori din TMDB pentru serialele incomplete"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              {bulkTmdbProgress ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              {bulkTmdbProgress ? `TMDB ${bulkTmdbProgress}...` : 'TMDB Auto'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(emptyDraft());
+                setSlugTouched(false);
+                setTmdbInput('');
+                setView('form');
+              }}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-sm font-bold transition-colors cursor-pointer shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              Adaugă serial nou
+            </button>
+          </div>
         </div>
 
         {/* Search */}
@@ -752,6 +1162,21 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={enrichingSeriesId === s.id}
+                      onClick={() => void handleEnrichSingleSeriesTmdb(s)}
+                      title="Actualizează informațiile IMDb / TMDB (notă, poster, sinopsis RO, actori, trailer)"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {enrichingSeriesId === s.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      TMDB
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => openEpisodesWorkspace(s)}
@@ -1129,7 +1554,21 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={Boolean(bulkSubProgress) || activeSeries.episodes.length === 0}
+            onClick={() => void handleBulkAutoSubtitles()}
+            title="Caută și atașează automat subtitrări RO online (OpenSubtitles / SubDL + traducere EN→RO) pentru toate episoadele fără subtitrare"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            {bulkSubProgress ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            {bulkSubProgress ? `Auto SUB ${bulkSubProgress}` : 'Subtitrări Auto'}
+          </button>
           <button
             type="button"
             onClick={() => setBulkOpen((v) => !v)}
@@ -1196,7 +1635,16 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
             placeholder={`https://exemplu.com/s1e1.m3u8\nhttps://exemplu.com/s1e2.m3u8\nhttps://exemplu.com/s1e3.m3u8`}
             className="w-full px-3.5 py-2.5 rounded-lg bg-[#171A21] border border-white/[0.08] text-xs font-mono text-zinc-100 focus:outline-none focus:border-amber-500/60"
           />
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={bulkAutoFetchSubs}
+                onChange={(e) => setBulkAutoFetchSubs(e.target.checked)}
+                className="rounded border-white/20 accent-amber-500"
+              />
+              <span>Caută automat subtitrare RO online pentru episoadele adăugate</span>
+            </label>
             <button
               type="submit"
               disabled={bulkSaving || parsedBulkCount === 0}
@@ -1317,7 +1765,19 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
           </label>
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoFetchEpSub}
+              disabled={Boolean(epSubFile)}
+              onChange={(e) => setAutoFetchEpSub(e.target.checked)}
+              className="rounded border-white/20 accent-amber-500"
+            />
+            <span>
+              Caută automat subtitrare RO online + titlu/durată TMDB (dacă nu încarci fișier manual)
+            </span>
+          </label>
           <button
             type="submit"
             disabled={savingEp}
@@ -1398,6 +1858,20 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={autoSubEpId === ep.id || Boolean(bulkSubProgress)}
+                    onClick={() => void handleAutoSubForEpisode(ep)}
+                    title="Caută și atașează automat subtitrare RO online pentru acest episod"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {autoSubEpId === ep.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    Auto SUB
+                  </button>
                   <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#171A21] hover:bg-[#1E222B] border border-white/[0.08] text-zinc-300 text-xs cursor-pointer">
                     {uploadingSubEpId === ep.id ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
