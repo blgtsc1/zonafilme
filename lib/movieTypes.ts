@@ -28,6 +28,9 @@ export interface Movie {
   isDubbed?: boolean;
   releaseDate?: string;
   updatedAtIso?: string;
+  mediaKind?: 'movie' | 'series';
+  hrefOverride?: string;
+  episodeCount?: number;
 }
 
 export interface MovieFormData {

@@ -25,11 +25,13 @@ export function MoviePosterCard({
 }: MoviePosterCardProps) {
   const qualityLabel = movie.quality && movie.quality !== 'Full HD' ? movie.quality : '';
   const isAdult = isEroticMovie(movie);
+  const isSeries = movie.mediaKind === 'series';
+  const cardHref = movie.hrefOverride || `/film/${encodeURIComponent(movie.slug)}`;
 
   return (
     <article className="group flex flex-col min-w-0">
       <Link
-        href={`/film/${encodeURIComponent(movie.slug)}`}
+        href={cardHref}
         className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-[#e50914] rounded-xl"
       >
         <div className="relative rounded-xl overflow-hidden bg-[var(--zf-surface-2)] ring-1 ring-white/[0.06] group-hover:ring-[#e50914]/60 shadow-md group-hover:shadow-xl group-hover:shadow-black/50 transition-all duration-200">
@@ -62,6 +64,10 @@ export function MoviePosterCard({
               <span className="px-1.5 py-0.5 rounded-md bg-[#e50914]/95 backdrop-blur-sm text-white text-[10px] font-extrabold tracking-wide uppercase shadow">
                 {badgeOverride}
               </span>
+            ) : isSeries ? (
+              <span className="px-1.5 py-0.5 rounded-md bg-indigo-600/95 backdrop-blur-sm text-white text-[10px] font-extrabold tracking-wide uppercase shadow">
+                SERIAL
+              </span>
             ) : movie.isDubbed ? (
               <span className="px-1.5 py-0.5 rounded-md bg-indigo-600/95 backdrop-blur-sm text-white text-[10px] font-bold tracking-tight shadow">
                 DUB RO
@@ -76,10 +82,17 @@ export function MoviePosterCard({
               </span>
             )}
 
-            {qualityLabel && (badgeOverride || movie.isDubbed || movie.hasSubtitle) && (
+            {isSeries && typeof movie.episodeCount === 'number' && movie.episodeCount > 0 ? (
               <span className="px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-sm text-zinc-100 text-[9px] font-bold tracking-wider uppercase">
-                {qualityLabel}
+                {movie.episodeCount} ep.
               </span>
+            ) : (
+              qualityLabel &&
+              (badgeOverride || movie.isDubbed || movie.hasSubtitle) && (
+                <span className="px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-sm text-zinc-100 text-[9px] font-bold tracking-wider uppercase">
+                  {qualityLabel}
+                </span>
+              )
             )}
             {isAdult && badgeOverride !== '18+' && (
               <span className="px-1.5 py-0.5 rounded bg-rose-600/95 backdrop-blur-sm text-white text-[9px] font-extrabold tracking-wider uppercase shadow">

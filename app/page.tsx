@@ -3,6 +3,7 @@ import { PublicStorefront } from '@/components/PublicStorefront';
 import { getAllMovieStats } from '@/lib/communityStore';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
 import { isEroticMovie, type Movie } from '@/lib/movieTypes';
+import { listPublishedSeries } from '@/lib/seriesStore';
 import {
   fetchPublicCatalogServer,
   type PublicMovieRecord,
@@ -98,6 +99,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
     searchParams,
     fetchPublicCatalogServer(),
   ]);
+  const initialSeries = listPublishedSeries();
 
   const rawView = firstParam(params?.view);
   const initialView: 'all' | 'favorites' | 'history' =
@@ -144,6 +146,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
       />
       <PublicStorefront
         initialMovies={movies.map(toClientMovie)}
+        initialSeries={initialSeries}
         initialLiveStats={initialLiveStats}
         initialStatsMap={statsMap}
         initialView={initialView}

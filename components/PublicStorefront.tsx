@@ -34,6 +34,7 @@ import {
 } from '@/lib/genreSlug';
 import type { LiveStatsSnapshot } from '@/lib/liveStatsTypes';
 import { isEroticMovie, MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
+import type { SeriesRecord } from '@/lib/seriesTypes';
 import {
   formatDurationRo,
   formatPlaybackTime,
@@ -81,6 +82,7 @@ interface SearchSuggestion {
 
 interface PublicStorefrontProps {
   initialMovies?: Movie[];
+  initialSeries?: SeriesRecord[];
   initialLiveStats?: LiveStatsSnapshot;
   initialStatsMap?: Record<string, MovieEngagementStats>;
   sectionMode?: 'sfw' | 'erotic';
@@ -221,6 +223,7 @@ function MovieRowSection({
 
 function PublicStorefrontInner({
   initialMovies,
+  initialSeries,
   initialLiveStats,
   initialStatsMap,
   sectionMode = 'sfw',
@@ -234,10 +237,12 @@ function PublicStorefrontInner({
   const router = useRouter();
   const searchParams = useSearchParams();
   const hasInitialMovies = Array.isArray(initialMovies) && initialMovies.length > 0;
+  const hasInitialSeries = Array.isArray(initialSeries);
 
   const [allMovies, setAllMovies] = useState<Movie[]>(() =>
     (initialMovies ?? []).map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) }))
   );
+  const [seriesList, setSeriesList] = useState<SeriesRecord[]>(() => initialSeries ?? []);
   const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [statsMap, setStatsMap] = useState<Record<string, MovieEngagementStats>>(initialStatsMap ?? {});
   const [loading, setLoading] = useState(!hasInitialMovies);
@@ -440,6 +445,15 @@ function PublicStorefrontInner({
         });
     }
 
+    if (!hasInitialSeries) {
+      fetch('/api/series', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { series?: SeriesRecord[] } | null) => {
+          if (active && Array.isArray(data?.series)) setSeriesList(data.series);
+        })
+        .catch(() => undefined);
+    }
+
     fetch('/api/categories', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { custom?: string[] } | null) => {
@@ -474,7 +488,7 @@ function PublicStorefrontInner({
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener(LIBRARY_SYNCED_EVENT, onLibSynced);
     };
-  }, [hasInitialMovies]);
+  }, [hasInitialMovies, hasInitialSeries]);
 
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
@@ -647,15 +661,62 @@ function PublicStorefrontInner({
     return [...(isEroticSection ? [] : seriesSuggestions), ...movieMatches].slice(0, 7);
   }, [allowedGenreMatchers, isEroticSection, movies, searchQuery, seriesSuggestions]);
 
+  const recentSeriesCards = useMemo<Movie[]>(() => {
+    if (isEroticSection) return [];
+    return seriesList
+      .filter((s) => !isEroticMovie({ genres: s.genres }))
+      .map((s) => {
+        const latestEpTs = s.episodes.reduce(
+          (max, ep) => Math.max(max, Number(ep.addedAt) || 0),
+          0
+        );
+        const bestTs = Math.max(
+          Number(s.updatedAt) || 0,
+          Number(s.createdAt) || 0,
+          latestEpTs
+        );
+        return {
+          id: `series-${s.id}`,
+          title: formatDisplayTitle(s.title, s.year),
+          slug: s.slug,
+          year: s.year,
+          genres: s.genres,
+          duration: 0,
+          description: s.description,
+          cast: s.cast,
+          posterUrl: s.posterUrl,
+          trailerUrl: s.trailerUrl,
+          watchUrl: '',
+          rating: s.rating,
+          status: 'publicat',
+          tmdbId: s.tmdbId,
+          createdBy: '',
+          createdAt: null,
+          updatedAt: null,
+          backdropUrl: s.backdropUrl || '',
+          hasSubtitle: false,
+          country: '',
+          audioLanguage: '',
+          quality: 'Full HD',
+          isDubbed: false,
+          releaseDate: '',
+          updatedAtIso: bestTs > 0 ? new Date(bestTs).toISOString() : '',
+          mediaKind: 'series',
+          hrefOverride: `/seriale/${encodeURIComponent(s.slug)}`,
+          episodeCount: s.episodes.length,
+        };
+      });
+  }, [isEroticSection, seriesList]);
+
   const recentlyAddedMovies = useMemo(() => {
-    return [...movies]
+    return [...movies, ...recentSeriesCards]
       .sort((a, b) => {
         const ta = a.updatedAtIso ? Date.parse(a.updatedAtIso) : 0;
         const tb = b.updatedAtIso ? Date.parse(b.updatedAtIso) : 0;
         return tb - ta || b.year - a.year;
       })
-      .slice(0, 12);
-  }, [movies]);
+      .slice(0, 14);
+  }, [movies, recentSeriesCards]);
 
   const popularWeekMovies = useMemo(() => {
     return [...movies]
