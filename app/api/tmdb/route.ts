@@ -142,6 +142,7 @@ interface TmdbGenre {
 
 interface TmdbMovieResponse {
   id: number;
+  adult?: boolean;
   title?: string;
   original_title?: string;
   name?: string;
@@ -305,12 +306,13 @@ export async function GET(req: NextRequest) {
   const queryTitle = (req.nextUrl.searchParams.get('query') || '').trim();
   const queryYear = (req.nextUrl.searchParams.get('year') || '').trim();
   const mediaTypeParam = (req.nextUrl.searchParams.get('mediaType') || '').trim().toLowerCase();
+  const includeAdultParam = req.nextUrl.searchParams.get('includeAdult') === '1';
   const isTv = mediaTypeParam === 'tv' || /themoviedb\.org\/tv\/\d+/i.test(input);
   const tmdbKind = isTv ? 'tv' : 'movie';
   const yearFilterKey = isTv ? 'first_air_date_year' : 'year';
   let tmdbId = extractTmdbId(input);
 
-  // Support searching TMDB by movie title (used by bulk TMDB enricher)
+  // Support searching TMDB by movie title (used by bulk TMDB enricher & MovieForm)
   if (!tmdbId && queryTitle) {
     const candidates = Array.from(
       new Set(
@@ -321,35 +323,38 @@ export async function GET(req: NextRequest) {
       )
     );
 
-    const parsedYear = /^\d{4}$/.test(queryYear) && Number(queryYear) < 2026 ? queryYear : '';
+    const parsedYear = /^\d{4}$/.test(queryYear) && Number(queryYear) < 2027 ? queryYear : '';
+    const adultPassValues = includeAdultParam ? ['true'] : ['false', 'true'];
 
-    for (const candidate of candidates) {
-      const yearParam = parsedYear ? `&${yearFilterKey}=${encodeURIComponent(parsedYear)}` : '';
-      const searchRes = await fetchTmdb(
-        `/search/${tmdbKind}?query=${encodeURIComponent(candidate)}&language=ro-RO&include_adult=false${yearParam}`,
-        apiKey
-      );
-      if (searchRes.ok) {
-        const searchData = (await searchRes.json()) as {
-          results?: Array<{ id?: number }>;
-        };
-        if (searchData.results?.[0]?.id) {
-          tmdbId = String(searchData.results[0].id);
-          break;
-        }
-      }
-      if (parsedYear) {
-        const fallbackRes = await fetchTmdb(
-          `/search/${tmdbKind}?query=${encodeURIComponent(candidate)}&language=ro-RO&include_adult=false`,
+    outerSearch: for (const adultFlag of adultPassValues) {
+      for (const candidate of candidates) {
+        const yearParam = parsedYear ? `&${yearFilterKey}=${encodeURIComponent(parsedYear)}` : '';
+        const searchRes = await fetchTmdb(
+          `/search/${tmdbKind}?query=${encodeURIComponent(candidate)}&language=ro-RO&include_adult=${adultFlag}${yearParam}`,
           apiKey
         );
-        if (fallbackRes.ok) {
-          const fallbackData = (await fallbackRes.json()) as {
+        if (searchRes.ok) {
+          const searchData = (await searchRes.json()) as {
             results?: Array<{ id?: number }>;
           };
-          if (fallbackData.results?.[0]?.id) {
-            tmdbId = String(fallbackData.results[0].id);
-            break;
+          if (searchData.results?.[0]?.id) {
+            tmdbId = String(searchData.results[0].id);
+            break outerSearch;
+          }
+        }
+        if (parsedYear) {
+          const fallbackRes = await fetchTmdb(
+            `/search/${tmdbKind}?query=${encodeURIComponent(candidate)}&language=ro-RO&include_adult=${adultFlag}`,
+            apiKey
+          );
+          if (fallbackRes.ok) {
+            const fallbackData = (await fallbackRes.json()) as {
+              results?: Array<{ id?: number }>;
+            };
+            if (fallbackData.results?.[0]?.id) {
+              tmdbId = String(fallbackData.results[0].id);
+              break outerSearch;
+            }
           }
         }
       }
@@ -427,13 +432,14 @@ export async function GET(req: NextRequest) {
     const yearStr = (isTv ? roData.first_air_date : roData.release_date)?.slice(0, 4) || '';
     const parsedYear = /^\d{4}$/.test(yearStr) ? Number(yearStr) : new Date().getFullYear();
 
-    const genres = Array.from(
-      new Set(
-        (roData.genres || [])
-          .map((g) => TMDB_GENRE_MAP[g.id] || g.name)
-          .filter((name): name is string => Boolean(name && name.trim()))
-      )
-    ).slice(0, 10);
+    const isAdult = Boolean(roData.adult);
+    const rawGenres = (roData.genres || [])
+      .map((g) => TMDB_GENRE_MAP[g.id] || g.name)
+      .filter((name): name is string => Boolean(name && name.trim()));
+    if ((isAdult || includeAdultParam) && !rawGenres.includes('Erotic 18+')) {
+      rawGenres.unshift('Erotic 18+');
+    }
+    const genres = Array.from(new Set(rawGenres)).slice(0, 10);
 
     const cast = (roData.credits?.cast || [])
       .slice(0, 8)
@@ -518,6 +524,7 @@ export async function GET(req: NextRequest) {
       mediaType: tmdbKind,
       tmdbId: String(roData.id),
       imdbId,
+      isAdult,
       title: resolvedTitle.slice(0, 200),
       year: parsedYear,
       genres,

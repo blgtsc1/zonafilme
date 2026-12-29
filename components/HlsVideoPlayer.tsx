@@ -32,6 +32,7 @@ interface HlsVideoPlayerProps {
   sourceType: 'hls' | 'video';
   externalSubtitle?: ExternalSubtitleTrack | null;
   initialTimeSec?: number;
+  initialTimeReady?: boolean;
   onProgressUpdate?: (currentTime: number, duration: number) => void;
   onPlaybackStart?: () => void;
   onPlaybackStateChange?: (playing: boolean) => void;
@@ -159,6 +160,7 @@ export function HlsVideoPlayer({
   sourceType,
   externalSubtitle,
   initialTimeSec = 0,
+  initialTimeReady = true,
   onProgressUpdate,
   onPlaybackStart,
   onPlaybackStateChange,
@@ -368,10 +370,15 @@ export function HlsVideoPlayer({
     ? `/api/hls-proxy?url=${encodeURIComponent(src)}`
     : src;
 
+  // Wait briefly for client localStorage resume position before loading segment 0 so we don't
+  // waste megabytes fetching 00:00 when the viewer is resuming at e.g. 02:04.
+  const startPosForSource =
+    initialTimeReady && initialTimeSec >= 15 ? Math.floor(initialTimeSec) : -1;
+
   // HLS goes through /api/hls-proxy (CORS). Direct files try the URL first, then the proxy.
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !src) return;
+    if (!video || !src || !initialTimeReady) return;
 
     if (useProxy) {
       triedProxyRef.current = true;
@@ -448,45 +455,45 @@ export function HlsVideoPlayer({
         hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
-          // Atomic segment loading (XhrLoader): avoids sawtooth 1s play / 6s buffer stalls
-          // and PTS/DTS boundary hiccups on slower mobile 4G and Android WebView (Messenger).
-          progressive: false,
+          // Stream chunks via FetchLoader as bytes arrive for sub-second first-frame startup,
+          // while keeping comfortable forward buffer & resilient gap nudging.
+          progressive: true,
           testBandwidth: false,
           startFragPrefetch: true,
           autoStartLoad: true,
-          startPosition: 0,
+          startPosition: startPosForSource,
           startLevel: -1,
           capLevelToPlayerSize: true,
           capLevelOnFPSDrop: true,
-          abrEwmaDefaultEstimate: 1_500_000,
+          abrEwmaDefaultEstimate: 2_500_000,
           abrBandWidthFactor: 0.95,
           abrBandWidthUpFactor: 0.7,
-          maxBufferLength: 45,
-          maxMaxBufferLength: 90,
-          maxBufferSize: 90 * 1000 * 1000,
-          backBufferLength: 30,
+          maxBufferLength: 20,
+          maxMaxBufferLength: 40,
+          maxBufferSize: 60 * 1000 * 1000,
+          backBufferLength: 20,
           maxBufferHole: 0.5,
           maxFragLookUpTolerance: 0.25,
-          maxStarvationDelay: 4,
-          maxLoadingDelay: 4,
+          maxStarvationDelay: 2,
+          maxLoadingDelay: 3,
           highBufferWatchdogPeriod: 2,
           nudgeOffset: 0.1,
-          nudgeMaxRetry: 5,
+          nudgeMaxRetry: 8,
           manifestLoadingTimeOut: 15_000,
           manifestLoadingMaxRetry: useProxy ? 1 : 2,
           fragLoadPolicy: {
             default: {
-              maxTimeToFirstByteMs: 15_000,
-              maxLoadTimeMs: 120_000,
+              maxTimeToFirstByteMs: 12_000,
+              maxLoadTimeMs: 90_000,
               timeoutRetry: {
                 maxNumRetry: 4,
-                retryDelayMs: 500,
-                maxRetryDelayMs: 4_000,
+                retryDelayMs: 300,
+                maxRetryDelayMs: 3_000,
               },
               errorRetry: {
                 maxNumRetry: 6,
-                retryDelayMs: 500,
-                maxRetryDelayMs: 6_000,
+                retryDelayMs: 400,
+                maxRetryDelayMs: 4_000,
               },
             },
           },
@@ -659,7 +666,7 @@ export function HlsVideoPlayer({
       video.load();
       isResettingRef.current = false;
     };
-  }, [src, effectiveSrc, sourceType, useProxy, setUseProxy, reloadNonce]);
+  }, [src, effectiveSrc, sourceType, useProxy, setUseProxy, reloadNonce, initialTimeReady, startPosForSource]);
 
   useEffect(() => {
     controlsVisibleRef.current = showControls || !isPlaying;
@@ -754,7 +761,9 @@ export function HlsVideoPlayer({
       ) {
         hasAppliedInitialSeekRef.current = true;
         try {
-          video.currentTime = initialSeek;
+          if (Math.abs((video.currentTime || 0) - initialSeek) > 2) {
+            video.currentTime = initialSeek;
+          }
           lastTimeUpdateRef.current = initialSeek;
           setCurrentTime(initialSeek);
           setResumeBannerSec(initialSeek);

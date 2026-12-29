@@ -3,7 +3,7 @@
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestoreErrors';
-import type { Movie } from './movieTypes';
+import { isEroticMovie, type Movie } from './movieTypes';
 
 /**
  * Fetches published movies for the public ZonaFilme storefront.
@@ -22,18 +22,19 @@ export async function fetchPublishedMovies(): Promise<Movie[]> {
 
     const movies: Movie[] = snapshot.docs.map((docSnap) => {
       const data = docSnap.data();
+      const genres = Array.isArray(data.genres) ? data.genres.map(String) : [];
       return {
         id: docSnap.id,
         title: String(data.title || ''),
         slug: String(data.slug || ''),
         year: Number(data.year || 0),
-        genres: Array.isArray(data.genres) ? data.genres.map(String) : [],
+        genres,
         duration: Number(data.duration || 0),
         description: String(data.description || ''),
         cast: String(data.cast || ''),
         posterUrl: String(data.posterUrl || ''),
         trailerUrl: String(data.trailerUrl || ''),
-        watchUrl: String(data.watchUrl || ''),
+        watchUrl: isEroticMovie({ genres }) ? '' : String(data.watchUrl || ''),
         rating: Number(data.rating || 0),
         status: 'publicat',
         tmdbId: String(data.tmdbId || ''),

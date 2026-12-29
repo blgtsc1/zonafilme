@@ -11,6 +11,7 @@ import {
   Flag,
   Heart,
   Loader2,
+  Lock,
   Play,
   Share2,
   Star,
@@ -22,7 +23,7 @@ import {
 import { trackAnalyticsEvent } from '@/lib/analyticsClient';
 import { sendLiveStatsAction, sendLiveStatsBeacon } from '@/lib/liveStatsClient';
 import type { MovieEngagementStats, ReactionType } from '@/lib/communityTypes';
-import type { Movie } from '@/lib/movieTypes';
+import { isEroticMovie, type Movie } from '@/lib/movieTypes';
 import {
   detectWatchSourceType,
   extractYouTubeEmbedUrl,
@@ -41,6 +42,7 @@ import {
 import { CommentsSection } from './CommentsSection';
 import { HlsVideoPlayer, type ExternalSubtitleTrack } from './HlsVideoPlayer';
 import { PosterThumbnail } from './PosterThumbnail';
+import { useUserAuth } from './UserAuthProvider';
 
 interface MovieDetailViewProps {
   movie: Movie;
@@ -67,23 +69,124 @@ export function MovieDetailView({
   onSelectMovie,
   onSelectGenre,
 }: MovieDetailViewProps) {
+  const isAdultMovie = useMemo(() => isEroticMovie(movie), [movie]);
+  const { user, loading: authLoading, openAuthModal, getIdToken } = useUserAuth();
+  const [unlockedWatchState, setUnlockedWatchState] = useState<{
+    slug: string;
+    url: string;
+    loading: boolean;
+    error: string | null;
+  }>({ slug: '', url: '', loading: false, error: null });
+
+  useEffect(() => {
+    if (!isAdultMovie || !user || movie.watchUrl.trim()) return;
+    let active = true;
+    const timerId = window.setTimeout(() => {
+      if (!active) return;
+      setUnlockedWatchState({ slug: movie.slug, url: '', loading: true, error: null });
+      void (async () => {
+        try {
+          const token = await getIdToken();
+          if (!active) return;
+          if (!token) {
+            setUnlockedWatchState({
+              slug: movie.slug,
+              url: '',
+              loading: false,
+              error: 'Autentifică-te din nou pentru a debloca redarea.',
+            });
+            return;
+          }
+          const res = await fetch(
+            `/api/movies/watch-source?slug=${encodeURIComponent(movie.slug)}`,
+            {
+              headers: { Authorization: `Bearer ${token}` },
+              cache: 'no-store',
+            }
+          );
+          const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; watchUrl?: string; error?: string }
+            | null;
+          if (!active) return;
+          if (!res.ok || !data?.watchUrl) {
+            setUnlockedWatchState({
+              slug: movie.slug,
+              url: '',
+              loading: false,
+              error: data?.error || 'Nu s-a putut încărca sursa video.',
+            });
+            return;
+          }
+          setUnlockedWatchState({
+            slug: movie.slug,
+            url: data.watchUrl.trim(),
+            loading: false,
+            error: null,
+          });
+        } catch {
+          if (!active) return;
+          setUnlockedWatchState({
+            slug: movie.slug,
+            url: '',
+            loading: false,
+            error: 'Eroare de rețea la deblocarea redării.',
+          });
+        }
+      })();
+    }, 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timerId);
+    };
+  }, [getIdToken, isAdultMovie, movie.slug, movie.watchUrl, user]);
+
+  const effectiveWatchUrl = useMemo(() => {
+    if (!isAdultMovie) return movie.watchUrl.trim();
+    if (!user) return '';
+    if (movie.watchUrl.trim()) return movie.watchUrl.trim();
+    return unlockedWatchState.slug === movie.slug ? unlockedWatchState.url.trim() : '';
+  }, [isAdultMovie, movie.slug, movie.watchUrl, unlockedWatchState, user]);
+
+  const isUnlockingAdultSource =
+    isAdultMovie &&
+    !movie.watchUrl.trim() &&
+    (authLoading ||
+      (Boolean(user) &&
+        (unlockedWatchState.slug !== movie.slug || unlockedWatchState.loading)));
+
+  const adultUnlockError =
+    isAdultMovie && user && unlockedWatchState.slug === movie.slug
+      ? unlockedWatchState.error
+      : null;
+
   const youtubeEmbed = useMemo(() => extractYouTubeEmbedUrl(movie.trailerUrl), [movie.trailerUrl]);
-  const watchSourceType = useMemo(() => detectWatchSourceType(movie.watchUrl), [movie.watchUrl]);
+  const watchSourceType = useMemo(
+    () => detectWatchSourceType(effectiveWatchUrl),
+    [effectiveWatchUrl]
+  );
   const hasWatchUrl = watchSourceType !== 'none';
-  const watchAsYoutube = useMemo(() => extractYouTubeEmbedUrl(movie.watchUrl), [movie.watchUrl]);
+  const watchAsYoutube = useMemo(
+    () => extractYouTubeEmbedUrl(effectiveWatchUrl),
+    [effectiveWatchUrl]
+  );
   const hasTrailer = Boolean(youtubeEmbed || isSafeExternalUrl(movie.trailerUrl));
 
   const resolvedInitialTab: 'watch' | 'trailer' =
     initialTab === 'trailer' && hasTrailer
       ? 'trailer'
-      : hasWatchUrl
+      : hasWatchUrl || isAdultMovie
         ? 'watch'
         : hasTrailer
           ? 'trailer'
           : 'watch';
 
   const [activeTab, setActiveTab] = useState<'watch' | 'trailer'>(resolvedInitialTab);
-  const [savedProgressSec, setSavedProgressSec] = useState<number>(0);
+  const [progressState, setProgressState] = useState<{
+    slug: string;
+    sec: number;
+    ready: boolean;
+  }>({ slug: '', sec: 0, ready: false });
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState<
     'broken_stream' | 'subtitle_issue' | 'audio_quality' | 'wrong_movie'
@@ -93,13 +196,19 @@ export function MovieDetailView({
   const [reportMessage, setReportMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    const saved = getWatchProgress(movie.slug);
-    if (saved && saved.currentTime >= 15) {
-      setSavedProgressSec(saved.currentTime);
-    } else {
-      setSavedProgressSec(0);
-    }
+    const timerId = window.setTimeout(() => {
+      const saved = getWatchProgress(movie.slug);
+      setProgressState({
+        slug: movie.slug,
+        sec: saved && saved.currentTime >= 15 ? saved.currentTime : 0,
+        ready: true,
+      });
+    }, 0);
+    return () => window.clearTimeout(timerId);
   }, [movie.slug]);
+
+  const savedProgressSec = progressState.slug === movie.slug ? progressState.sec : 0;
+  const progressReady = progressState.slug === movie.slug && progressState.ready;
 
   const handleProgressUpdate = useCallback(
     (cur: number, dur: number) => {
@@ -324,7 +433,7 @@ export function MovieDetailView({
 
   const handleTrailerClick = () => {
     if (youtubeEmbed) {
-      setActiveTab((prev) => (prev === 'trailer' && hasWatchUrl ? 'watch' : 'trailer'));
+      setActiveTab((prev) => (prev === 'trailer' && (hasWatchUrl || isAdultMovie) ? 'watch' : 'trailer'));
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -387,7 +496,7 @@ export function MovieDetailView({
     if (mins > 0) setDetectedDurationMin(mins);
   }, []);
 
-  const watchEmbedSrc = watchAsYoutube || (hasWatchUrl ? movie.watchUrl.trim() : null);
+  const watchEmbedSrc = watchAsYoutube || (hasWatchUrl ? effectiveWatchUrl : null);
   const effectiveDurationMin = movie.duration > 0 ? movie.duration : detectedDurationMin;
   const formattedDuration = formatDurationRo(effectiveDurationMin);
   const cleanedDescription = useMemo(() => {
@@ -398,7 +507,7 @@ export function MovieDetailView({
     <div className="space-y-7 pb-6">
       {/* Video Player Viewport */}
       <section aria-label="Player film" className="space-y-3">
-        {activeTab === 'trailer' && hasWatchUrl && (
+        {activeTab === 'trailer' && (hasWatchUrl || isAdultMovie) && (
           <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--zf-surface)] border border-[var(--zf-border)] text-xs">
             <span className="text-[var(--zf-muted)]">Vizionezi trailerul oficial</span>
             <button
@@ -412,17 +521,66 @@ export function MovieDetailView({
           </div>
         )}
 
-        {activeTab === 'watch' && (watchSourceType === 'hls' || watchSourceType === 'video') ? (
+        {activeTab === 'watch' && isAdultMovie && !user && !authLoading ? (
+          <div className="w-full aspect-video bg-[#0B0D13] border border-rose-500/35 rounded-2xl overflow-hidden relative shadow-2xl">
+            {(movie.backdropUrl || movie.posterUrl) && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={movie.backdropUrl || movie.posterUrl}
+                alt={movie.title}
+                className="absolute inset-0 w-full h-full object-cover opacity-25 blur-xl scale-110 pointer-events-none select-none"
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/75 to-black/65" />
+            <div className="relative z-10 w-full h-full flex flex-col items-center justify-center p-5 sm:p-8 text-center">
+              <div className="w-14 h-14 rounded-2xl bg-rose-600/20 border border-rose-500/40 flex items-center justify-center text-rose-400 shadow-lg mb-3">
+                <Lock className="w-6 h-6" />
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-600/90 text-white text-[11px] font-extrabold uppercase tracking-wider mb-2">
+                Conținut 18+ · Acces restricționat
+              </span>
+              <h2 className="font-display text-lg sm:text-xl font-bold text-white max-w-md">
+                Conectează-te pentru a reda „{movie.title}”
+              </h2>
+              <p className="mt-1.5 text-xs sm:text-sm text-zinc-300 max-w-md leading-relaxed">
+                Filmele din secțiunea Erotice (18+) pot fi vizionate doar de utilizatorii autentificați. Contul este gratuit și durează câteva secunde.
+              </p>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('login')}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#e50914] hover:bg-[#f41622] text-white text-sm font-bold shadow-lg shadow-red-950/50 transition-colors cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  Intră în cont și redă
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('register')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-zinc-100 text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  Creează cont gratuit
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : activeTab === 'watch' && isUnlockingAdultSource ? (
+          <div className="w-full aspect-video bg-[#0B0D13] border border-[var(--zf-border)] rounded-2xl overflow-hidden flex flex-col items-center justify-center gap-3 text-center p-6 shadow-2xl">
+            <Loader2 className="w-8 h-8 text-[#e50914] animate-spin" />
+            <p className="text-sm font-medium text-zinc-200">Se deblochează redarea 18+...</p>
+          </div>
+        ) : activeTab === 'watch' && (watchSourceType === 'hls' || watchSourceType === 'video') ? (
           <div className="border border-[var(--zf-border)] rounded-2xl overflow-hidden bg-black shadow-2xl">
             <HlsVideoPlayer
-              key={movie.watchUrl.trim()}
-              src={movie.watchUrl.trim()}
+              key={effectiveWatchUrl}
+              src={effectiveWatchUrl}
               poster={movie.posterUrl}
               backdrop={movie.backdropUrl}
               title={movie.title}
               sourceType={watchSourceType}
               externalSubtitle={activeExternalSubtitle}
               initialTimeSec={savedProgressSec}
+              initialTimeReady={progressReady}
               onProgressUpdate={handleProgressUpdate}
               onPlaybackStart={handleMoviePlay}
               onPlaybackStateChange={handlePlaybackStateChange}
@@ -457,7 +615,7 @@ export function MovieDetailView({
                   <p className="font-display text-base font-semibold text-zinc-100">
                     {activeTab === 'trailer'
                       ? 'Trailer indisponibil momentan'
-                      : 'Sursa video este în curs de actualizare'}
+                      : adultUnlockError || 'Sursa video este în curs de actualizare'}
                   </p>
                   <p className="text-xs text-zinc-400">
                     Poți lăsa un comentariu mai jos sau solicita filmul în secțiunea Cere un film.

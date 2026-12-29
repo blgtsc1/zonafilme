@@ -5,7 +5,7 @@ import { MovieSlugTracker } from '@/components/AnalyticsTracker';
 import { FilmPageClient } from '@/components/FilmPageClient';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
 import { detectWatchSourceType, extractSafeOrigin } from '@/lib/mediaUrl';
-import type { Movie } from '@/lib/movieTypes';
+import { isEroticMovie, type Movie } from '@/lib/movieTypes';
 import {
   fetchPublicCatalogServer,
   type PublicMovieRecord,
@@ -30,7 +30,7 @@ function toClientMovie(record: PublicMovieRecord): Movie {
     cast: record.cast,
     posterUrl: record.posterUrl,
     trailerUrl: record.trailerUrl,
-    watchUrl: record.watchUrl || '',
+    watchUrl: isEroticMovie(record) ? '' : record.watchUrl || '',
     rating: record.rating,
     status: 'publicat',
     tmdbId: record.tmdbId,
@@ -103,9 +103,12 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
     notFound();
   }
 
+  const isAdult = isEroticMovie(movie);
+
   // Warm DNS/TCP/TLS connections to video and poster origins during HTML streaming
-  const watchOrigin = extractSafeOrigin(movie.watchUrl);
-  const watchType = detectWatchSourceType(movie.watchUrl);
+  // Skip preconnecting the video origin for 18+ movies so anonymous HTML never exposes stream hosts
+  const watchOrigin = isAdult ? null : extractSafeOrigin(movie.watchUrl);
+  const watchType = isAdult ? 'none' : detectWatchSourceType(movie.watchUrl);
   if (watchOrigin && (watchType === 'hls' || watchType === 'video' || watchType === 'embed')) {
     prefetchDNS(watchOrigin);
     preconnect(watchOrigin, { crossOrigin: 'anonymous' });
@@ -116,7 +119,9 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
   }
 
   // Serialize only the 8 similar movies needed by the page instead of the entire catalog
-  const others = movies.filter((m) => m.slug !== movie.slug);
+  const others = movies.filter(
+    (m) => m.slug !== movie.slug && isEroticMovie(m) === isAdult
+  );
   const similarMovies = (() => {
     if (movie.genres.length === 0) return others.slice(0, 8);
     const genreSet = new Set(movie.genres.map((g) => g.toLowerCase()));

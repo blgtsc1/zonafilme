@@ -9,11 +9,13 @@ import {
   BellOff,
   Check,
   Copy,
+  Flame,
   Heart,
   History,
   Home,
   LayoutGrid,
   Loader2,
+  Lock,
   LogOut,
   MessageCircle,
   MessageSquarePlus,
@@ -32,6 +34,7 @@ import { useUserAuth } from './UserAuthProvider';
 export type BottomNavTab =
   | 'home'
   | 'series'
+  | 'erotic'
   | 'chat'
   | 'genres'
   | 'top'
@@ -124,14 +127,16 @@ export function SiteHeader({
   useEffect(() => {
     const q = effectiveQuery.trim();
     if (!searchOpen || q.length < 2) {
-      setSuggestions([]);
-      setSuggestLoading(false);
-      return;
+      const clearTimer = window.setTimeout(() => {
+        setSuggestions([]);
+        setSuggestLoading(false);
+      }, 0);
+      return () => window.clearTimeout(clearTimer);
     }
 
     const controller = new AbortController();
-    setSuggestLoading(true);
     const timer = window.setTimeout(() => {
+      setSuggestLoading(true);
       fetch(`/api/movies/search?q=${encodeURIComponent(q)}`, {
         signal: controller.signal,
         cache: 'no-store',
@@ -267,6 +272,18 @@ export function SiteHeader({
             Seriale
           </Link>
           <Link
+            href="/erotice"
+            className={`inline-flex items-center gap-1 transition-colors hover:text-rose-400 ${
+              activeNav === 'erotic' ? 'text-rose-400 font-semibold' : ''
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5 text-rose-500" />
+            <span>Erotice</span>
+            <span className="px-1 py-0.5 rounded bg-rose-600/20 border border-rose-500/40 text-rose-300 text-[9px] font-extrabold leading-none">
+              18+
+            </span>
+          </Link>
+          <Link
             href="/chat"
             className={`inline-flex items-center gap-1.5 transition-colors ${
               activeNav === 'chat'
@@ -334,7 +351,20 @@ export function SiteHeader({
         </nav>
 
         {/* Right utility actions */}
-        <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <Link
+            href="/erotice"
+            title="Secțiunea Erotice (18+)"
+            className={`lg:hidden inline-flex items-center gap-1 px-2 h-9 rounded-full text-[11px] font-bold border transition-colors whitespace-nowrap shrink-0 ${
+              activeNav === 'erotic'
+                ? 'bg-rose-600 text-white border-rose-500'
+                : 'bg-[var(--zf-surface)] text-rose-300 border-rose-500/35 hover:border-rose-500'
+            }`}
+          >
+            <Lock className="w-3 h-3 shrink-0" />
+            <span>18+</span>
+          </Link>
+
           <Link
             href="/cere-film"
             className={`lg:hidden inline-flex items-center gap-1 px-2.5 h-9 rounded-full text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
@@ -784,6 +814,11 @@ export function SiteFooter() {
               <li>
                 <Link href="/seriale" className="hover:text-[var(--zf-accent-text)] transition-colors">
                   Seriale
+                </Link>
+              </li>
+              <li>
+                <Link href="/erotice" className="hover:text-rose-400 transition-colors">
+                  Erotice (18+)
                 </Link>
               </li>
               <li>

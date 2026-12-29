@@ -1,7 +1,11 @@
-import dns from 'node:dns/promises';
+import dns from 'node:dns';
+import dnsPromises from 'node:dns/promises';
 import net from 'node:net';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, extractClientIp } from '@/lib/serverAuth';
+
+// VPS only has public IPv4 routing; avoid Undici IPv6 Happy-Eyeballs stalls/timeouts
+dns.setDefaultResultOrder('ipv4first');
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -109,7 +113,7 @@ async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
     return parsed;
   }
 
-  const records = await dns.lookup(hostname, { all: true });
+  const records = await dnsPromises.lookup(hostname, { all: true });
   if (!records || records.length === 0) {
     throw new Error('Domeniul sursă nu a putut fi rezolvat.');
   }
@@ -162,20 +166,42 @@ function rewriteM3u8Manifest(manifestText: string, manifestUrl: string): string 
     .join('\n');
 }
 
+function isDirectStreamSegment(url: URL): boolean {
+  const lowerPath = url.pathname.toLowerCase();
+  return (
+    lowerPath.endsWith('.ts') ||
+    lowerPath.endsWith('.m4s') ||
+    lowerPath.endsWith('.aac') ||
+    lowerPath.endsWith('.vtt') ||
+    lowerPath.endsWith('.key')
+  );
+}
+
 /** Hosts that answer 200 only for a specific player origin (or 403 if Referer is the CDN itself). */
 const PLAYBACK_ORIGIN_BY_HOST: Record<string, string> = {
   'filmm.link': 'https://sitefilme.com',
+  'stf01.vip': 'https://sitefilme.com',
+  'stf02.vip': 'https://sitefilme.com',
+  'stf03.vip': 'https://sitefilme.com',
+  'stf04.vip': 'https://sitefilme.com',
+  'stf05.vip': 'https://sitefilme.com',
+  'stf06.vip': 'https://sitefilme.com',
 };
 
-function playbackHeadersFor(url: URL): Record<string, string> {
+function playbackOriginFor(url: URL): string {
   const host = url.hostname.toLowerCase().replace(/^www\./, '');
-  let origin = PLAYBACK_ORIGIN_BY_HOST[host];
-  if (!origin) {
-    const learned = learnedOriginCache.get(host);
-    if (learned && learned.expiresAt > Date.now()) {
-      origin = learned.origin;
-    }
+  const explicit = PLAYBACK_ORIGIN_BY_HOST[host];
+  if (explicit) return explicit;
+  if (/^stf\d+\.vip$/.test(host)) return 'https://sitefilme.com';
+  const learned = learnedOriginCache.get(host);
+  if (learned && learned.expiresAt > Date.now()) {
+    return learned.origin;
   }
+  return '';
+}
+
+function playbackHeadersFor(url: URL): Record<string, string> {
+  const origin = playbackOriginFor(url);
   if (!origin) return {};
   return {
     Origin: origin,
@@ -248,7 +274,7 @@ function isLikelyManifest(url: URL, contentType: string): boolean {
 
 export async function GET(req: NextRequest) {
   const clientIp = extractClientIp(req);
-  const rl = checkRateLimit('hls-proxy', clientIp, 360, 60_000);
+  const rl = checkRateLimit('hls-proxy', clientIp, 720, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: 'Prea multe cereri către proxy. Încearcă din nou în câteva secunde.' },
@@ -294,6 +320,25 @@ export async function GET(req: NextRequest) {
         },
       });
     }
+  }
+
+  // Hand off binary HLS segments (.ts/.m4s/.aac) to Nginx C zero-buffering proxy via X-Accel-Redirect
+  // so Node.js SSR event-loop never stalls video streaming.
+  if (
+    req.headers.get('x-nginx-hls-accel') === '1' &&
+    isDirectStreamSegment(targetUrl) &&
+    !isLikelyManifest(targetUrl, '')
+  ) {
+    const origin = playbackOriginFor(targetUrl);
+    const accelHeaders = new Headers();
+    accelHeaders.set('X-Accel-Redirect', '/_hls_accel');
+    accelHeaders.set('X-HLS-Target', targetUrl.toString());
+    accelHeaders.set('X-HLS-Host', targetUrl.host);
+    accelHeaders.set('X-HLS-Origin', origin);
+    accelHeaders.set('X-HLS-Referer', origin ? `${origin.replace(/\/$/, '')}/` : '');
+    accelHeaders.set('Cache-Control', 'public, max-age=3600, immutable');
+    accelHeaders.set('X-Content-Type-Options', 'nosniff');
+    return new NextResponse(null, { status: 200, headers: accelHeaders });
   }
 
   try {

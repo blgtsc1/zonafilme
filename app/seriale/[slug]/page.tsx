@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { preconnect, prefetchDNS } from 'react-dom';
 import { SeriesDetailClient } from '@/components/SeriesDetailClient';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
+import { detectWatchSourceType, extractSafeOrigin } from '@/lib/mediaUrl';
 import { getSeriesBySlug, listPublishedSeries } from '@/lib/seriesStore';
 import { SITE_URL } from '@/lib/serverCatalog';
 
@@ -53,6 +55,18 @@ export default async function SeriesSlugPage({ params, searchParams }: SeriesPag
 
   const initialSeason = query.s && /^\d+$/.test(query.s) ? Number(query.s) : undefined;
   const initialEpisode = query.e && /^\d+$/.test(query.e) ? Number(query.e) : undefined;
+
+  const firstEp = series.episodes[0];
+  const watchOrigin = firstEp ? extractSafeOrigin(firstEp.watchUrl) : null;
+  const watchType = firstEp ? detectWatchSourceType(firstEp.watchUrl) : 'none';
+  if (watchOrigin && (watchType === 'hls' || watchType === 'video' || watchType === 'embed')) {
+    prefetchDNS(watchOrigin);
+    preconnect(watchOrigin, { crossOrigin: 'anonymous' });
+  }
+  const posterOrigin = extractSafeOrigin(series.posterUrl);
+  if (posterOrigin && posterOrigin !== watchOrigin) {
+    preconnect(posterOrigin);
+  }
 
   const jsonLd = {
     '@context': 'https://schema.org',

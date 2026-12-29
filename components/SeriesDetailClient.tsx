@@ -114,6 +114,7 @@ export function SeriesDetailClient({
   );
   const [watchedKeys, setWatchedKeys] = useState<string[]>([]);
   const [savedTimeSec, setSavedTimeSec] = useState<number>(0);
+  const [progressReady, setProgressReady] = useState<boolean>(false);
   const [externalSubtitle, setExternalSubtitle] = useState<SubtitlePublicInfo | null>(null);
   const [copiedShare, setCopiedShare] = useState(false);
 
@@ -137,20 +138,25 @@ export function SeriesDetailClient({
 
   // Restore saved progress on client mount if URL didn't force ?s=&e=
   useEffect(() => {
-    const saved = readAllSeriesProgress()[series.slug.toLowerCase()];
-    if (!saved) return;
-    setWatchedKeys(Array.isArray(saved.watchedKeys) ? saved.watchedKeys : []);
-    if (!initialSeason && !initialEpisode) {
-      const target = series.episodes.find(
-        (ep) =>
-          ep.seasonNumber === saved.seasonNumber && ep.episodeNumber === saved.episodeNumber
-      );
-      if (target) {
-        setActiveEpisodeId(target.id);
-        setSelectedSeason(target.seasonNumber);
-        setSavedTimeSec(saved.timeSec > 10 ? saved.timeSec : 0);
+    const timer = window.setTimeout(() => {
+      const saved = readAllSeriesProgress()[series.slug.toLowerCase()];
+      if (saved) {
+        setWatchedKeys(Array.isArray(saved.watchedKeys) ? saved.watchedKeys : []);
+        if (!initialSeason && !initialEpisode) {
+          const target = series.episodes.find(
+            (ep) =>
+              ep.seasonNumber === saved.seasonNumber && ep.episodeNumber === saved.episodeNumber
+          );
+          if (target) {
+            setActiveEpisodeId(target.id);
+            setSelectedSeason(target.seasonNumber);
+            setSavedTimeSec(saved.timeSec > 10 ? saved.timeSec : 0);
+          }
+        }
       }
-    }
+      setProgressReady(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [series.slug, series.episodes, initialSeason, initialEpisode]);
 
   // Fetch per-episode subtitle automatically (lookup first for offsetSec & label, fallback to ep.subtitleUrl)
@@ -383,6 +389,7 @@ export function SeriesDetailClient({
                   sourceType={watchSourceType}
                   externalSubtitle={externalSubtitle}
                   initialTimeSec={savedTimeSec}
+                  initialTimeReady={progressReady}
                   onProgressUpdate={handleProgressUpdate}
                   onPlaybackStart={handlePlaybackStart}
                   onPlaybackStateChange={handlePlaybackStateChange}

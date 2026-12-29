@@ -34,7 +34,7 @@ import {
   toggleMovieStatus,
   updateMovie,
 } from '@/lib/movieService';
-import type { Movie, MovieFormData } from '@/lib/movieTypes';
+import { isEroticMovie, MOVIE_CONSTRAINTS, type Movie, type MovieFormData } from '@/lib/movieTypes';
 import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
 import { enrichSingleMovieFromTmdb } from '@/lib/tmdbEnrichClient';
 import { applyTheme, type SiteTheme } from '@/lib/userLibrary';
@@ -773,14 +773,121 @@ function AdminAppInner() {
     setFormServerError(null);
 
     try {
+      let preparedData = data;
+      let resolvedExtras = subtitleOptions.tmdbExtras;
+      const isAdultFilm = isEroticMovie(data);
+
+      // Auto-enrich missing TMDB metadata + IMDb rating on Save if omitted in form
+      if (
+        (!preparedData.tmdbId.trim() ||
+          !preparedData.posterUrl.trim() ||
+          !preparedData.description.trim()) &&
+        preparedData.title.trim().length >= 2
+      ) {
+        try {
+          const token = await user.getIdToken();
+          const params = new URLSearchParams();
+          if (preparedData.tmdbId.trim()) {
+            params.set('input', preparedData.tmdbId.trim());
+          } else {
+            params.set('query', preparedData.title.trim());
+            if (/^\d{4}$/.test(preparedData.year.trim())) {
+              params.set('year', preparedData.year.trim());
+            }
+          }
+          if (isAdultFilm) {
+            params.set('includeAdult', '1');
+          }
+          const tmdbRes = await fetch(`/api/tmdb?${params.toString()}`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (tmdbRes.ok) {
+            const tmdb = (await tmdbRes.json()) as {
+              tmdbId?: string;
+              year?: number;
+              genres?: string[];
+              duration?: number;
+              description?: string;
+              cast?: string;
+              posterUrl?: string;
+              backdropUrl?: string;
+              trailerUrl?: string;
+              rating?: number;
+              country?: string;
+              audioLanguage?: string;
+              releaseDate?: string;
+            };
+            const mergedGenres =
+              Array.isArray(tmdb.genres) && tmdb.genres.length > 0 && preparedData.genres.length === 0
+                ? tmdb.genres.slice(0, MOVIE_CONSTRAINTS.GENRES_MAX)
+                : preparedData.genres;
+            preparedData = {
+              ...preparedData,
+              year:
+                subtitleOptions.autoYearPlaceholder || !preparedData.year.trim()
+                  ? tmdb.year
+                    ? String(tmdb.year)
+                    : preparedData.year
+                  : preparedData.year.trim(),
+              genres: isAdultFilm
+                ? Array.from(new Set(['Erotic 18+', ...mergedGenres])).slice(
+                    0,
+                    MOVIE_CONSTRAINTS.GENRES_MAX
+                  )
+                : mergedGenres,
+              duration:
+                Number(preparedData.duration) > 0
+                  ? preparedData.duration
+                  : String(tmdb.duration || 0),
+              description: (preparedData.description.trim() || tmdb.description || '').slice(
+                0,
+                MOVIE_CONSTRAINTS.DESCRIPTION_MAX
+              ),
+              cast: (preparedData.cast.trim() || tmdb.cast || '').slice(
+                0,
+                MOVIE_CONSTRAINTS.CAST_MAX
+              ),
+              posterUrl: (preparedData.posterUrl.trim() || tmdb.posterUrl || '').slice(
+                0,
+                MOVIE_CONSTRAINTS.URL_MAX
+              ),
+              trailerUrl: (preparedData.trailerUrl.trim() || tmdb.trailerUrl || '').slice(
+                0,
+                MOVIE_CONSTRAINTS.URL_MAX
+              ),
+              rating:
+                Number(preparedData.rating) > 0
+                  ? preparedData.rating
+                  : String(tmdb.rating || 0),
+              tmdbId: preparedData.tmdbId.trim() || tmdb.tmdbId || '',
+            };
+            if (!resolvedExtras) {
+              resolvedExtras = {
+                backdropUrl: tmdb.backdropUrl || undefined,
+                country: tmdb.country || undefined,
+                audioLanguage: tmdb.audioLanguage || undefined,
+                releaseDate: tmdb.releaseDate || undefined,
+              };
+            }
+          }
+        } catch {
+          // Proceed saving the form even if TMDB auto-lookup fails
+        }
+      }
+
       let successMsg = '';
       if (view === 'edit' && editingMovie) {
-        await updateMovie(editingMovie.id, data);
-        successMsg = `Filmul „${data.title.trim()}” a fost actualizat.`;
+        await updateMovie(editingMovie.id, preparedData);
+        successMsg = `Filmul „${preparedData.title.trim()}” a fost actualizat.`;
       } else {
-        await createMovie(data, user.uid);
-        successMsg = `Filmul „${data.title.trim()}” a fost adăugat în catalog.`;
-        if (data.status === 'publicat' && autoPushOnNewMovie && data.slug) {
+        await createMovie(preparedData, user.uid);
+        successMsg = `Filmul „${preparedData.title.trim()}” a fost adăugat în catalog.`;
+        if (
+          preparedData.status === 'publicat' &&
+          autoPushOnNewMovie &&
+          preparedData.slug &&
+          !isEroticMovie(preparedData)
+        ) {
           try {
             const token = await user.getIdToken();
             const pushRes = await fetch('/api/admin/announcements', {
@@ -791,9 +898,9 @@ function AdminAppInner() {
               },
               body: JSON.stringify({
                 action: 'notifyNewMovie',
-                title: data.title.trim(),
-                slug: data.slug,
-                year: data.year,
+                title: preparedData.title.trim(),
+                slug: preparedData.slug,
+                year: preparedData.year,
               }),
             });
             if (pushRes.ok) {
@@ -808,7 +915,33 @@ function AdminAppInner() {
         }
       }
 
-      if (data.slug && subtitleOptions.manualSubtitleFile) {
+      if (
+        preparedData.slug &&
+        resolvedExtras &&
+        (resolvedExtras.backdropUrl ||
+          resolvedExtras.country ||
+          resolvedExtras.audioLanguage ||
+          resolvedExtras.releaseDate)
+      ) {
+        try {
+          const token = await user.getIdToken();
+          await fetch('/api/admin/movie-extras', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              slug: preparedData.slug,
+              ...resolvedExtras,
+            }),
+          });
+        } catch {
+          // optional extras
+        }
+      }
+
+      if (preparedData.slug && subtitleOptions.manualSubtitleFile) {
         try {
           const token = await user.getIdToken();
           const contentBase64 = await readFileAsBase64(subtitleOptions.manualSubtitleFile);
@@ -820,7 +953,7 @@ function AdminAppInner() {
             },
             body: JSON.stringify({
               action: 'upload',
-              slug: data.slug,
+              slug: preparedData.slug,
               filename: subtitleOptions.manualSubtitleFile.name,
               language: 'ro',
               contentBase64,
@@ -828,13 +961,13 @@ function AdminAppInner() {
           });
           if (upRes.ok) {
             const upData = (await upRes.json()) as { subtitle?: SubtitlePublicInfo };
-            if (upData.subtitle) handleSubtitleUpdated(data.slug, upData.subtitle);
+            if (upData.subtitle) handleSubtitleUpdated(preparedData.slug, upData.subtitle);
             successMsg += ' Subtitrarea a fost atașată.';
           }
         } catch {
           // Movie already saved cleanly; subtitle can be uploaded from Catalog anytime
         }
-      } else if (data.slug && subtitleOptions.autoFetchSubtitle) {
+      } else if (preparedData.slug && subtitleOptions.autoFetchSubtitle) {
         try {
           const token = await user.getIdToken();
           const autoRes = await fetch('/api/admin/subtitles', {
@@ -845,10 +978,10 @@ function AdminAppInner() {
             },
             body: JSON.stringify({
               action: 'auto_fetch',
-              slug: data.slug,
-              title: data.title.trim(),
-              year: Number(data.year) || undefined,
-              tmdbId: data.tmdbId.trim(),
+              slug: preparedData.slug,
+              title: preparedData.title.trim(),
+              year: Number(preparedData.year) || undefined,
+              tmdbId: preparedData.tmdbId.trim(),
               allowTranslateFallback: true,
             }),
           });
@@ -859,7 +992,7 @@ function AdminAppInner() {
               providerLabel?: string;
             };
             if (autoData.found && autoData.subtitle) {
-              handleSubtitleUpdated(data.slug, autoData.subtitle);
+              handleSubtitleUpdated(preparedData.slug, autoData.subtitle);
               successMsg += ` Subtitrare RO atașată automat (${autoData.providerLabel || 'online'})!`;
             } else {
               successMsg += ' (Nu s-a găsit subtitrare online momentan — o poți încărca din Catalog.)';
@@ -870,22 +1003,22 @@ function AdminAppInner() {
         }
       }
 
-      if (data.watchUrl.trim()) {
+      if (preparedData.watchUrl.trim()) {
         const syncRes = await syncMoviesToSilTv(
           [
             {
-              title: data.title.trim(),
-              slug: data.slug,
-              year: data.year,
-              genres: data.genres,
-              duration: data.duration,
-              description: data.description,
-              cast: data.cast,
-              posterUrl: data.posterUrl,
-              trailerUrl: data.trailerUrl,
-              watchUrl: data.watchUrl.trim(),
-              rating: data.rating,
-              status: data.status,
+              title: preparedData.title.trim(),
+              slug: preparedData.slug,
+              year: preparedData.year,
+              genres: preparedData.genres,
+              duration: preparedData.duration,
+              description: preparedData.description,
+              cast: preparedData.cast,
+              posterUrl: preparedData.posterUrl,
+              trailerUrl: preparedData.trailerUrl,
+              watchUrl: preparedData.watchUrl.trim(),
+              rating: preparedData.rating,
+              status: preparedData.status,
             },
           ],
           user

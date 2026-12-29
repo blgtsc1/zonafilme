@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { formatDisplayTitle, scoreMovieSearchMatch } from '@/lib/genreSlug';
+import { isEroticMovie } from '@/lib/movieTypes';
 import { listPublishedSeries } from '@/lib/seriesStore';
 import { checkRateLimit, extractClientIp } from '@/lib/serverAuth';
 import { fetchPublicCatalogServer } from '@/lib/serverCatalog';
@@ -19,10 +20,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ results: [] });
   }
 
+  const includeErotic = req.nextUrl.searchParams.get('includeErotic') === '1';
   const { movies } = await fetchPublicCatalogServer();
   const series = listPublishedSeries();
+  const eligibleMovies = includeErotic ? movies : movies.filter((m) => !isEroticMovie(m));
 
-  const movieMatches = movies
+  const movieMatches = eligibleMovies
     .map((m) => ({
       score: scoreMovieSearchMatch(m, q),
       rating: m.rating,

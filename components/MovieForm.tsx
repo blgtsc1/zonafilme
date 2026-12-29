@@ -6,16 +6,22 @@ import {
   Check,
   CheckCircle2,
   ExternalLink,
+  Flame,
   Loader2,
+  Lock,
   Plus,
   Save,
+  Sparkles,
   Subtitles,
   Upload,
   X,
 } from 'lucide-react';
+import { auth } from '@/lib/firebase';
 import {
   createEmptyMovieForm,
+  EROTIC_GENRE_LABEL,
   generateSlug,
+  isEroticMovie,
   isValidHttpUrl,
   MOVIE_CONSTRAINTS,
   MOVIE_GENRES,
@@ -28,9 +34,18 @@ import {
 import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
 import { PosterThumbnail } from './PosterThumbnail';
 
+export interface MovieSubmitTmdbExtras {
+  backdropUrl?: string;
+  country?: string;
+  audioLanguage?: string;
+  releaseDate?: string;
+}
+
 export interface MovieSubmitSubtitleOptions {
   manualSubtitleFile: File | null;
   autoFetchSubtitle: boolean;
+  tmdbExtras?: MovieSubmitTmdbExtras;
+  autoYearPlaceholder?: boolean;
 }
 
 interface MovieFormProps {
@@ -66,6 +81,12 @@ export function MovieForm({
   const [autoFetchSubtitle, setAutoFetchSubtitle] = useState<boolean>(!isEditing && !currentSubtitle);
   const [newCategoryInput, setNewCategoryInput] = useState('');
   const [addingCategory, setAddingCategory] = useState(false);
+  const [tmdbInput, setTmdbInput] = useState(() => initialMovie?.tmdbId || '');
+  const [tmdbLoading, setTmdbLoading] = useState(false);
+  const [tmdbStatus, setTmdbStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [tmdbExtras, setTmdbExtras] = useState<MovieSubmitTmdbExtras | undefined>(undefined);
+
+  const isEroticSelected = useMemo(() => isEroticMovie({ genres: form.genres }), [form.genres]);
 
   const computedSlug = useMemo(() => generateSlug(form.title), [form.title]);
 
@@ -131,24 +152,163 @@ export function MovieForm({
     });
   };
 
+  const handleToggleErotic = () => {
+    setForm((prev) => {
+      const hasErotic = isEroticMovie({ genres: prev.genres });
+      if (hasErotic) {
+        return {
+          ...prev,
+          genres: prev.genres.filter((g) => !isEroticMovie({ genres: [g] })),
+        };
+      }
+      const nextGenres = [EROTIC_GENRE_LABEL, ...prev.genres].slice(
+        0,
+        MOVIE_CONSTRAINTS.GENRES_MAX
+      );
+      return { ...prev, genres: nextGenres };
+    });
+    setErrors((e) => ({ ...e, genres: undefined }));
+  };
+
+  const handleFetchTmdb = async () => {
+    const rawInput = tmdbInput.trim();
+    const rawTitle = form.title.trim();
+    if (!rawInput && rawTitle.length < 2) {
+      setTmdbStatus({
+        type: 'err',
+        text: 'Introdu ID-ul / linkul TMDB sau scrie titlul filmului pentru căutare.',
+      });
+      return;
+    }
+
+    setTmdbLoading(true);
+    setTmdbStatus(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        setTmdbStatus({ type: 'err', text: 'Sesiune expirată. Reautentifică-te.' });
+        return;
+      }
+
+      const params = new URLSearchParams();
+      const looksLikeIdOrUrl = /^\d+$/.test(rawInput) || /themoviedb\.org/i.test(rawInput);
+      if (rawInput && looksLikeIdOrUrl) {
+        params.set('input', rawInput);
+      } else {
+        params.set('query', rawInput || rawTitle);
+        if (/^\d{4}$/.test(form.year.trim())) {
+          params.set('year', form.year.trim());
+        }
+      }
+      if (isEroticSelected) {
+        params.set('includeAdult', '1');
+      }
+
+      const res = await fetch(`/api/tmdb?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+        tmdbId?: string;
+        imdbId?: string;
+        isAdult?: boolean;
+        title?: string;
+        year?: number;
+        genres?: string[];
+        duration?: number;
+        description?: string;
+        cast?: string;
+        posterUrl?: string;
+        backdropUrl?: string;
+        trailerUrl?: string;
+        rating?: number;
+        country?: string;
+        audioLanguage?: string;
+        releaseDate?: string;
+      } | null;
+
+      if (!res.ok || !data || data.error) {
+        setTmdbStatus({
+          type: 'err',
+          text: data?.error || 'Nu s-au putut prelua datele din TMDB.',
+        });
+        return;
+      }
+
+      const keepErotic = isEroticSelected || Boolean(data.isAdult);
+      setForm((prev) => {
+        const nextTitle = (data.title || prev.title).slice(0, MOVIE_CONSTRAINTS.TITLE_MAX);
+        const rawGenres = Array.isArray(data.genres) && data.genres.length > 0 ? data.genres : prev.genres;
+        const mergedGenres = keepErotic
+          ? Array.from(new Set([EROTIC_GENRE_LABEL, ...rawGenres])).slice(
+              0,
+              MOVIE_CONSTRAINTS.GENRES_MAX
+            )
+          : rawGenres.slice(0, MOVIE_CONSTRAINTS.GENRES_MAX);
+        return {
+          ...prev,
+          title: nextTitle,
+          slug: generateSlug(nextTitle),
+          year: data.year ? String(data.year) : prev.year,
+          genres: mergedGenres,
+          duration:
+            typeof data.duration === 'number' && data.duration > 0
+              ? String(data.duration)
+              : prev.duration,
+          description: (data.description || prev.description).slice(
+            0,
+            MOVIE_CONSTRAINTS.DESCRIPTION_MAX
+          ),
+          cast: (data.cast || prev.cast).slice(0, MOVIE_CONSTRAINTS.CAST_MAX),
+          posterUrl: (data.posterUrl || prev.posterUrl).slice(0, MOVIE_CONSTRAINTS.URL_MAX),
+          trailerUrl: (data.trailerUrl || prev.trailerUrl).slice(0, MOVIE_CONSTRAINTS.URL_MAX),
+          rating:
+            typeof data.rating === 'number' && data.rating > 0
+              ? String(data.rating)
+              : prev.rating,
+          tmdbId: data.tmdbId || prev.tmdbId,
+        };
+      });
+
+      if (data.tmdbId) setTmdbInput(data.tmdbId);
+      setTmdbExtras({
+        backdropUrl: data.backdropUrl || undefined,
+        country: data.country || undefined,
+        audioLanguage: data.audioLanguage || undefined,
+        releaseDate: data.releaseDate || undefined,
+      });
+      setErrors({});
+      setTmdbStatus({
+        type: 'ok',
+        text: `Importat TMDB #${data.tmdbId || ''}${data.imdbId ? ` (${data.imdbId})` : ''}${data.rating ? ` · IMDb ${data.rating}` : ''}${keepErotic ? ' · Marcat 18+' : ''}`,
+      });
+    } catch {
+      setTmdbStatus({ type: 'err', text: 'Eroare de rețea la conectarea cu TMDB.' });
+    } finally {
+      setTmdbLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const validationErrors = validateMovieForm(form);
+    const hasMissingYear = !form.year.trim();
+    const effectiveForm: MovieFormData = {
+      ...form,
+      year: hasMissingYear ? String(new Date().getFullYear()) : form.year,
+      slug: computedSlug,
+    };
+    const validationErrors = validateMovieForm(effectiveForm);
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
       return;
     }
     setErrors({});
-    await onSubmit(
-      {
-        ...form,
-        slug: computedSlug,
-      },
-      {
-        manualSubtitleFile,
-        autoFetchSubtitle,
-      }
-    );
+    await onSubmit(effectiveForm, {
+      manualSubtitleFile,
+      autoFetchSubtitle,
+      tmdbExtras,
+      autoYearPlaceholder: hasMissingYear,
+    });
   };
 
   return (
@@ -180,6 +340,94 @@ export function MovieForm({
       <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left column: primary movie details */}
         <div className="lg:col-span-2 bg-[#111318] border border-white/[0.08] rounded-xl p-6 space-y-5">
+          {/* Quick TMDB / IMDb Autofill Bar */}
+          <div className="rounded-xl bg-[#161922] border border-amber-500/25 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
+                <Sparkles className="w-3.5 h-3.5" />
+                Import automat TMDB / IMDb (inclusiv 18+)
+              </span>
+              {form.tmdbId && (
+                <span className="text-[11px] font-mono text-zinc-400">
+                  TMDB #{form.tmdbId}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={tmdbInput}
+                onChange={(e) => setTmdbInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleFetchTmdb();
+                  }
+                }}
+                placeholder="Titlu film, ID numeric sau link TMDB (ex: 575264)"
+                className="flex-1 h-9 px-3 bg-[#0E1016] border border-white/[0.1] rounded-lg text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50"
+              />
+              <button
+                type="button"
+                disabled={tmdbLoading}
+                onClick={() => void handleFetchTmdb()}
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg bg-[#f5b800] hover:bg-[#ffca28] text-[#111318] text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
+              >
+                {tmdbLoading ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Se caută...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Importă TMDB
+                  </>
+                )}
+              </button>
+            </div>
+            {tmdbStatus && (
+              <p
+                className={`text-xs ${
+                  tmdbStatus.type === 'ok' ? 'text-emerald-300' : 'text-rose-400'
+                }`}
+              >
+                {tmdbStatus.text}
+              </p>
+            )}
+          </div>
+
+          {/* 1-Click Erotic 18+ Section Toggle */}
+          <label
+            className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+              isEroticSelected
+                ? 'bg-rose-600/15 border-rose-500/50'
+                : 'bg-[#171A21]/70 border-white/[0.08] hover:border-rose-500/35'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={isEroticSelected}
+              onChange={handleToggleErotic}
+              className="mt-0.5 accent-rose-600 shrink-0"
+            />
+            <span className="min-w-0 space-y-0.5">
+              <span className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-zinc-100">
+                <Flame className="w-3.5 h-3.5 text-rose-400" />
+                Film Erotic (18+ — necesită cont pentru redare)
+                {isEroticSelected && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">
+                    <Lock className="w-2.5 h-2.5" />
+                    18+
+                  </span>
+                )}
+              </span>
+              <span className="block text-[11px] text-zinc-400 leading-snug">
+                Apare exclusiv în secțiunea Erotice (/erotice) și cere cont gratuit la Play. Informațiile IMDb/TMDB și subtitrarea se preiau automat.
+              </span>
+            </span>
+          </label>
+
           {/* Title & Auto Slug */}
           <div className="space-y-2">
             <label htmlFor="movie-title" className="block text-sm font-medium text-zinc-200">

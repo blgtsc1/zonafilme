@@ -14,6 +14,7 @@ export async function GET() {
   const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
     { loc: `${SITE_URL}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
     { loc: `${SITE_URL}/seriale`, lastmod: today, changefreq: 'daily', priority: '0.9' },
+    { loc: `${SITE_URL}/erotice`, lastmod: today, changefreq: 'daily', priority: '0.85' },
     { loc: `${SITE_URL}/chat`, lastmod: today, changefreq: 'daily', priority: '0.8' },
     { loc: `${SITE_URL}/contact`, lastmod: today, changefreq: 'monthly', priority: '0.5' },
     { loc: `${SITE_URL}/dmca`, lastmod: today, changefreq: 'monthly', priority: '0.4' },

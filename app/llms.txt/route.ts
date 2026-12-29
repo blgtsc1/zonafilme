@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isEroticMovie } from '@/lib/movieTypes';
 import { ENTITY_LINKS, fetchPublicCatalogServer, SITE_URL } from '@/lib/serverCatalog';
 
 export const runtime = 'nodejs';
@@ -6,6 +7,8 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const { movies, genres } = await fetchPublicCatalogServer();
+  const sfwMovies = movies.filter((m) => !isEroticMovie(m));
+  const sfwGenres = genres.filter((g) => !isEroticMovie({ genres: [g.name] }));
   const today = new Date().toISOString().slice(0, 10);
 
   const lines: string[] = [
@@ -27,21 +30,22 @@ export async function GET() {
     '',
     '## Secțiuni principale',
     `- [Catalog Filme](${SITE_URL}/): Vitrină publică cu filtrare avansată (gen, an, IMDb minim, ordonare), topuri (cele mai vizionate & apreciate), favorite și istoric.`,
+    `- [Filme Erotice (18+)](${SITE_URL}/erotice): Secțiune separată 18+ cu redare video exclusiv pentru utilizatorii autentificați.`,
     `- [Cere un film](${SITE_URL}/cere-film): Secțiune publică unde vizitatorii pot propune și vota filme noi pentru catalog.`,
     `- [Flux RSS 2.0](${SITE_URL}/rss.xml): Actualizări automate cu ultimele filme publicate în catalog.`,
     `- [Sitemap XML](${SITE_URL}/sitemap.xml): Index XML complet al paginilor publice și fișelor de filme.`,
   ];
 
-  if (genres.length > 0) {
+  if (sfwGenres.length > 0) {
     lines.push('', '## Categorii active în catalog');
-    for (const g of genres.slice(0, 20)) {
+    for (const g of sfwGenres.slice(0, 20)) {
       lines.push(`- ${g.name} (${g.count} ${g.count === 1 ? 'titlu' : 'titluri'})`);
     }
   }
 
-  if (movies.length > 0) {
+  if (sfwMovies.length > 0) {
     lines.push('', '## Titluri publicate recent');
-    for (const m of movies.slice(0, 30)) {
+    for (const m of sfwMovies.slice(0, 30)) {
       const yr = m.year ? ` (${m.year})` : '';
       const rating = m.rating > 0 ? ` — ${m.rating.toFixed(1)}/10` : '';
       lines.push(`- [${m.title}${yr}](${SITE_URL}/film/${encodeURIComponent(m.slug)})${rating}`);

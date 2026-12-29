@@ -60,6 +60,24 @@ export interface ValidationErrors {
   rating?: string;
 }
 
+export const EROTIC_GENRE_LABEL = 'Erotic 18+';
+
+export function isEroticMovie(movie?: { genres?: string[] } | null): boolean {
+  if (!movie || !Array.isArray(movie.genres)) return false;
+  return movie.genres.some((genre) => {
+    const normalized = String(genre || '')
+      .trim()
+      .toLowerCase();
+    return (
+      normalized === 'erotic 18+' ||
+      normalized === 'erotic' ||
+      normalized === 'erotice' ||
+      normalized === 'adult' ||
+      normalized === '18+'
+    );
+  });
+}
+
 export const MOVIE_GENRES: readonly string[] = [
   'Acțiune',
   'Aventură',
@@ -68,6 +86,7 @@ export const MOVIE_GENRES: readonly string[] = [
   'Crimă',
   'Documentar',
   'Dramă',
+  'Erotic 18+',
   'Familie',
   'Fantezie',
   'Istoric',

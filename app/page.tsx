@@ -1,7 +1,7 @@
 import { PublicStorefront } from '@/components/PublicStorefront';
 import { getAllMovieStats } from '@/lib/communityStore';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
-import type { Movie } from '@/lib/movieTypes';
+import { isEroticMovie, type Movie } from '@/lib/movieTypes';
 import { fetchPublicCatalogServer, type PublicMovieRecord } from '@/lib/serverCatalog';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +26,7 @@ function toClientMovie(record: PublicMovieRecord): Movie {
     cast: record.cast,
     posterUrl: record.posterUrl,
     trailerUrl: record.trailerUrl,
-    watchUrl: record.watchUrl || '',
+    watchUrl: isEroticMovie(record) ? '' : record.watchUrl || '',
     rating: record.rating,
     status: 'publicat',
     tmdbId: record.tmdbId,

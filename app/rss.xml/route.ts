@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isEroticMovie } from '@/lib/movieTypes';
 import { escapeXml, fetchPublicCatalogServer, SITE_URL } from '@/lib/serverCatalog';
 
 export const runtime = 'nodejs';
@@ -6,6 +7,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const { movies } = await fetchPublicCatalogServer();
+  const sfwMovies = movies.filter((m) => !isEroticMovie(m));
   const nowRfc = new Date().toUTCString();
 
   const items = [
@@ -17,7 +19,7 @@ export async function GET() {
         'Aplicație web open-source (Next.js 15 + Firebase + TMDB + HLS) pentru organizarea și descoperirea filmelor pe genuri.',
       pubDate: nowRfc,
     },
-    ...movies.slice(0, 25).map((m) => {
+    ...sfwMovies.slice(0, 25).map((m) => {
       const url = `${SITE_URL}/film/${encodeURIComponent(m.slug)}`;
       const pubDate = m.updatedAtIso ? new Date(m.updatedAtIso).toUTCString() : nowRfc;
       const metaParts = [

@@ -325,19 +325,24 @@ export async function resolveMovieIdentifiers(input: {
     const cleanTitle = input.title.split(/\s+[–-]\s+/)[0].trim();
     const yrKey = kind === 'tv' ? 'first_air_date_year' : 'year';
     const yrParam = input.year && input.year > 1900 ? `&${yrKey}=${input.year}` : '';
-    const search = await fetchTmdbJson(
-      `/search/${kind}?query=${encodeURIComponent(cleanTitle)}${yrParam}&language=en-US`
-    );
-    const results = Array.isArray(search?.results) ? (search!.results as Array<{ id?: number }>) : [];
-    if (results[0]?.id) {
-      tmdbId = String(results[0].id);
-    } else if (yrParam) {
-      const retry = await fetchTmdbJson(
-        `/search/${kind}?query=${encodeURIComponent(cleanTitle)}&language=en-US`
+    for (const adultFlag of ['false', 'true']) {
+      const search = await fetchTmdbJson(
+        `/search/${kind}?query=${encodeURIComponent(cleanTitle)}${yrParam}&include_adult=${adultFlag}&language=en-US`
       );
-      const retryResults = Array.isArray(retry?.results) ? (retry!.results as Array<{ id?: number }>) : [];
-      if (retryResults[0]?.id) {
-        tmdbId = String(retryResults[0].id);
+      const results = Array.isArray(search?.results) ? (search!.results as Array<{ id?: number }>) : [];
+      if (results[0]?.id) {
+        tmdbId = String(results[0].id);
+        break;
+      }
+      if (yrParam) {
+        const retry = await fetchTmdbJson(
+          `/search/${kind}?query=${encodeURIComponent(cleanTitle)}&include_adult=${adultFlag}&language=en-US`
+        );
+        const retryResults = Array.isArray(retry?.results) ? (retry!.results as Array<{ id?: number }>) : [];
+        if (retryResults[0]?.id) {
+          tmdbId = String(retryResults[0].id);
+          break;
+        }
       }
     }
   }

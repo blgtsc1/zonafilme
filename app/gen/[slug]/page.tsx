@@ -5,7 +5,7 @@ import { listCustomCategories } from '@/lib/categoryStore';
 import { genreToSlug, slugToGenre } from '@/lib/genreSlug';
 import { getAllMovieStats } from '@/lib/communityStore';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
-import { MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
+import { isEroticMovie, MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
 import {
   fetchPublicCatalogServer,
   type PublicMovieRecord,
@@ -30,7 +30,7 @@ function toClientMovie(record: PublicMovieRecord): Movie {
     cast: record.cast,
     posterUrl: record.posterUrl,
     trailerUrl: record.trailerUrl,
-    watchUrl: record.watchUrl || '',
+    watchUrl: isEroticMovie(record) ? '' : record.watchUrl || '',
     rating: record.rating,
     status: 'publicat',
     tmdbId: record.tmdbId,
@@ -143,6 +143,8 @@ export default async function GenrePage({ params }: GenrePageProps) {
     ],
   };
 
+  const isEroticGenre = isEroticMovie({ genres: [genreName] });
+
   return (
     <>
       <script
@@ -153,8 +155,9 @@ export default async function GenrePage({ params }: GenrePageProps) {
         initialMovies={movies.map(toClientMovie)}
         initialLiveStats={getLiveStatsSnapshot()}
         initialStatsMap={getAllMovieStats()}
-        initialGenre={genreName}
-        isGenrePage
+        sectionMode={isEroticGenre ? 'erotic' : 'sfw'}
+        initialGenre={isEroticGenre ? 'Toate' : genreName}
+        isGenrePage={!isEroticGenre}
       />
     </>
   );

@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { Eye, Play } from 'lucide-react';
-import type { Movie } from '@/lib/movieTypes';
+import { isEroticMovie, type Movie } from '@/lib/movieTypes';
 import { PosterThumbnail } from './PosterThumbnail';
 
 interface MoviePosterCardProps {
@@ -24,6 +24,7 @@ export function MoviePosterCard({
   compactMeta = false,
 }: MoviePosterCardProps) {
   const qualityLabel = movie.quality && movie.quality !== 'Full HD' ? movie.quality : '';
+  const isAdult = isEroticMovie(movie);
 
   return (
     <article className="group flex flex-col min-w-0">
@@ -78,6 +79,11 @@ export function MoviePosterCard({
             {qualityLabel && (badgeOverride || movie.isDubbed || movie.hasSubtitle) && (
               <span className="px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-sm text-zinc-100 text-[9px] font-bold tracking-wider uppercase">
                 {qualityLabel}
+              </span>
+            )}
+            {isAdult && badgeOverride !== '18+' && (
+              <span className="px-1.5 py-0.5 rounded bg-rose-600/95 backdrop-blur-sm text-white text-[9px] font-extrabold tracking-wider uppercase shadow">
+                18+
               </span>
             )}
           </div>

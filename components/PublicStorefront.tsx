@@ -13,6 +13,7 @@ import {
   Heart,
   History,
   Info,
+  Lock,
   MessageSquarePlus,
   Play,
   RotateCcw,
@@ -32,7 +33,7 @@ import {
   scoreMovieSearchMatch,
 } from '@/lib/genreSlug';
 import type { LiveStatsSnapshot } from '@/lib/liveStatsTypes';
-import { MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
+import { isEroticMovie, MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
 import {
   formatDurationRo,
   formatPlaybackTime,
@@ -48,6 +49,7 @@ import { LiveStatsBar } from './LiveStatsBar';
 import { MoviePosterCard } from './MoviePosterCard';
 import { PosterThumbnail } from './PosterThumbnail';
 import { BottomNav, type BottomNavTab, SiteFooter, SiteHeader } from './SiteChrome';
+import { useUserAuth } from './UserAuthProvider';
 
 type SortMode = 'newest' | 'popularity' | 'rating' | 'year_desc' | 'title';
 type ViewMode = 'all' | 'favorites' | 'history';
@@ -81,6 +83,7 @@ interface PublicStorefrontProps {
   initialMovies?: Movie[];
   initialLiveStats?: LiveStatsSnapshot;
   initialStatsMap?: Record<string, MovieEngagementStats>;
+  sectionMode?: 'sfw' | 'erotic';
   initialView?: ViewMode;
   initialGenre?: string;
   initialQuery?: string;
@@ -220,15 +223,18 @@ function PublicStorefrontInner({
   initialMovies,
   initialLiveStats,
   initialStatsMap,
+  sectionMode = 'sfw',
   initialView = 'all',
   initialGenre = 'Toate',
   initialQuery = '',
   isGenrePage = false,
 }: PublicStorefrontProps) {
+  const isEroticSection = sectionMode === 'erotic';
+  const { user, loading: authLoading, openAuthModal } = useUserAuth();
   const searchParams = useSearchParams();
   const hasInitialMovies = Array.isArray(initialMovies) && initialMovies.length > 0;
 
-  const [movies, setMovies] = useState<Movie[]>(() =>
+  const [allMovies, setAllMovies] = useState<Movie[]>(() =>
     (initialMovies ?? []).map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) }))
   );
   const [customCategories, setCustomCategories] = useState<string[]>([]);
@@ -237,6 +243,16 @@ function PublicStorefrontInner({
   const [error, setError] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<ViewMode>(initialView);
+
+  const movies = useMemo(() => {
+    if (isEroticSection) {
+      return allMovies.filter((m) => isEroticMovie(m));
+    }
+    if (viewMode === 'favorites' || viewMode === 'history') {
+      return allMovies;
+    }
+    return allMovies.filter((m) => !isEroticMovie(m));
+  }, [allMovies, isEroticSection, viewMode]);
   const [activeGenre, setActiveGenre] = useState<string>(initialGenre);
   const [activeSubDub, setActiveSubDub] = useState<SubDubMode>(() =>
     normalizeSubParam(searchParams.get('sub') || '')
@@ -270,7 +286,10 @@ function PublicStorefrontInner({
   const [heroPaused, setHeroPaused] = useState(false);
 
   const [catalogSuggestOpen, setCatalogSuggestOpen] = useState(false);
-  const [seriesSuggestions, setSeriesSuggestions] = useState<SearchSuggestion[]>([]);
+  const [seriesSuggestState, setSeriesSuggestState] = useState<{
+    query: string;
+    items: SearchSuggestion[];
+  }>({ query: '', items: [] });
   const catalogSearchWrapRef = useRef<HTMLDivElement | null>(null);
 
   const [favoriteSlugs, setFavoriteSlugs] = useState<string[]>([]);
@@ -387,7 +406,7 @@ function PublicStorefrontInner({
     try {
       const { fetchPublishedMovies } = await import('@/lib/publicMovieService');
       const list = await fetchPublishedMovies();
-      setMovies(list.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
+      setAllMovies(list.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
     } catch {
       setError('Nu s-au putut încărca filmele momentan. Încearcă să reîncarci pagina.');
     } finally {
@@ -397,15 +416,18 @@ function PublicStorefrontInner({
 
   useEffect(() => {
     let active = true;
-    setFavoriteSlugs(getFavoriteSlugs());
-    setHistorySlugs(getWatchHistory().map((h) => h.slug));
-    setContinueList(getContinueWatchingList());
+    const libTimer = window.setTimeout(() => {
+      if (!active) return;
+      setFavoriteSlugs(getFavoriteSlugs());
+      setHistorySlugs(getWatchHistory().map((h) => h.slug));
+      setContinueList(getContinueWatchingList());
+    }, 0);
 
     if (!hasInitialMovies) {
       void import('@/lib/publicMovieService')
         .then(({ fetchPublishedMovies }) => fetchPublishedMovies())
         .then((list) => {
-          if (active) setMovies(list.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
+          if (active) setAllMovies(list.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
         })
         .catch(() => {
           if (active) {
@@ -447,6 +469,7 @@ function PublicStorefrontInner({
 
     return () => {
       active = false;
+      window.clearTimeout(libTimer);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener(LIBRARY_SYNCED_EVENT, onLibSynced);
     };
@@ -472,7 +495,6 @@ function PublicStorefrontInner({
   useEffect(() => {
     const q = searchQuery.trim();
     if (q.length < 2) {
-      setSeriesSuggestions([]);
       return;
     }
     let active = true;
@@ -481,7 +503,10 @@ function PublicStorefrontInner({
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { results?: SearchSuggestion[] } | null) => {
           if (active && Array.isArray(d?.results)) {
-            setSeriesSuggestions(d.results.filter((item) => item.kind === 'series').slice(0, 3));
+            setSeriesSuggestState({
+              query: q,
+              items: d.results.filter((item) => item.kind === 'series').slice(0, 3),
+            });
           }
         })
         .catch(() => undefined);
@@ -491,6 +516,12 @@ function PublicStorefrontInner({
       window.clearTimeout(timer);
     };
   }, [searchQuery]);
+
+  const seriesSuggestions = useMemo(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2 || seriesSuggestState.query !== q) return [];
+    return seriesSuggestState.items;
+  }, [searchQuery, seriesSuggestState]);
 
   const allowedGenreMatchers = useMemo(() => {
     const seen = new Set<string>();
@@ -612,8 +643,8 @@ function PublicStorefrontInner({
         hasSubtitle: m.hasSubtitle,
         isDubbed: m.isDubbed,
       }));
-    return [...seriesSuggestions, ...movieMatches].slice(0, 7);
-  }, [allowedGenreMatchers, movies, searchQuery, seriesSuggestions]);
+    return [...(isEroticSection ? [] : seriesSuggestions), ...movieMatches].slice(0, 7);
+  }, [allowedGenreMatchers, isEroticSection, movies, searchQuery, seriesSuggestions]);
 
   const recentlyAddedMovies = useMemo(() => {
     return [...movies]
@@ -938,13 +969,15 @@ function PublicStorefrontInner({
   };
 
   const activeNavTab: BottomNavTab =
-    viewMode === 'favorites'
-      ? 'favorites'
-      : viewMode === 'history'
-        ? 'history'
-        : isGenrePage
-          ? 'genres'
-          : 'home';
+    isEroticSection
+      ? 'erotic'
+      : viewMode === 'favorites'
+        ? 'favorites'
+        : viewMode === 'history'
+          ? 'history'
+          : isGenrePage
+            ? 'genres'
+            : 'home';
 
   const activeFilterChips = useMemo(() => {
     const chips: Array<{ key: string; label: string; onRemove: () => void }> = [];
@@ -1013,7 +1046,12 @@ function PublicStorefrontInner({
     Boolean(searchQuery.trim());
 
   const showCleanHomeShowcase =
-    viewMode === 'all' && !hasActiveFilters && activeSort === 'newest' && !isGenrePage && movies.length > 0;
+    viewMode === 'all' &&
+    !hasActiveFilters &&
+    activeSort === 'newest' &&
+    !isGenrePage &&
+    !isEroticSection &&
+    movies.length > 0;
 
   const showHero = showCleanHomeShowcase && Boolean(activeHeroMovie);
   const showContinueWatching = showCleanHomeShowcase && continueWatchingItems.length > 0;
@@ -1023,9 +1061,11 @@ function PublicStorefrontInner({
       ? { eyebrow: 'COLECȚIA TA', title: 'Filme salvate la Favorite' }
       : viewMode === 'history'
         ? { eyebrow: 'VIZIONATE RECENT', title: 'Istoric vizionări' }
-        : activeGenre !== 'Toate'
-          ? { eyebrow: 'CATEGORIE', title: `Filme ${activeGenre} subtitrate în română` }
-          : { eyebrow: 'CATALOG COMPLET', title: 'Descoperă și filtrează filme' };
+        : isEroticSection && activeGenre === 'Toate'
+          ? { eyebrow: 'SECȚIUNE 18+ · ACCES CU CONT', title: 'Filme Erotice (18+) Online' }
+          : activeGenre !== 'Toate'
+            ? { eyebrow: 'CATEGORIE', title: `Filme ${activeGenre} subtitrate în română` }
+            : { eyebrow: 'CATALOG COMPLET', title: 'Descoperă și filtrează filme' };
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--zf-bg)] text-[var(--zf-text)]">
@@ -1039,6 +1079,50 @@ function PublicStorefrontInner({
       <LiveStatsBar initialStats={initialLiveStats} />
 
       <main className="flex-1 w-full max-w-[1360px] mx-auto px-3 sm:px-6 pt-3 sm:pt-5 pb-24 md:pb-12 space-y-8 sm:space-y-10">
+        {isEroticSection && (
+          <section className="rounded-2xl border border-rose-500/35 bg-gradient-to-r from-[#1A0D13] via-[#13151C] to-[#11131A] p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xl">
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="inline-flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-extrabold uppercase tracking-wider">
+                  <Lock className="w-3 h-3" />
+                  Secțiune 18+
+                </span>
+                <span className="text-xs font-medium text-rose-200/80">
+                  Acces restricționat · Doar cu cont gratuit
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                Poți răsfoi descrierile și ratingurile fără cont, însă redarea video a filmelor erotice (18+) este disponibilă exclusiv utilizatorilor autentificați.
+              </p>
+            </div>
+            {!authLoading && (
+              user ? (
+                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs font-bold text-emerald-300 whitespace-nowrap shrink-0">
+                  Cont activ · Redare deblocată
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('login')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#e50914] hover:bg-[#f41622] text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    Intră în cont
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('register')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-100 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    Creează cont gratuit
+                  </button>
+                </div>
+              )
+            )}
+          </section>
+        )}
+
         {showHero && activeHeroMovie && (
           <section
             aria-label="Film reprezentativ"
