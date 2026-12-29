@@ -59,14 +59,37 @@ export function LiveStatsBar({ initialStats }: LiveStatsBarProps) {
     };
   }, [initialStats]);
 
+  const tickerItems = stats.watchingMovies;
+  const tickerDurationSec = Math.max(16, tickerItems.length * 6);
+
+  const renderTickerCard = (
+    item: LiveStatsSnapshot['watchingMovies'][number],
+    keyPrefix: string,
+    isClone = false
+  ) => (
+    <Link
+      key={`${keyPrefix}-${item.slug}`}
+      href={item.slug.startsWith('seriale/') ? `/${item.slug}` : `/film/${item.slug}`}
+      tabIndex={isClone ? -1 : undefined}
+      title={`Vizionează ${item.title} (${item.viewers} ${item.viewers === 1 ? 'spectator' : 'spectatori'})`}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--zf-surface-2)] hover:bg-[var(--zf-surface-hover)] border border-[var(--zf-border)] hover:border-[#f5b800]/60 text-[11px] font-medium text-[var(--zf-text)] transition-colors whitespace-nowrap shrink-0"
+    >
+      <Play className="w-2 h-2 fill-[#f5b800] text-[#f5b800] shrink-0" />
+      <span className="max-w-[125px] sm:max-w-[155px] truncate">{item.title}</span>
+      <span className="inline-flex items-center justify-center min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--zf-accent-soft)] text-[var(--zf-accent-text)] font-mono tabular-nums text-[9px] font-bold leading-none">
+        {item.viewers}
+      </span>
+    </Link>
+  );
+
   return (
     <section
       aria-label="Statistici live și filme vizionate acum"
       className="border-b border-[var(--zf-border)] bg-[var(--zf-surface)]/85"
     >
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-1.5 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-4 gap-y-2">
-        {/* Left: 3 compact real-time metrics */}
-        <div className="flex items-center flex-wrap gap-x-2.5 sm:gap-x-4 gap-y-1 text-[11px] sm:text-xs shrink-0">
+      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-1.5 flex flex-col md:flex-row md:items-center gap-x-4 gap-y-1.5">
+        {/* Left: Fixed real-time metrics (never moves or clips) */}
+        <div className="flex items-center flex-wrap gap-x-2.5 sm:gap-x-3.5 gap-y-1 text-[11px] sm:text-xs shrink-0 md:pr-4 md:border-r md:border-[var(--zf-border)]">
           <div className="inline-flex items-center gap-1.5 text-[var(--zf-text)]">
             <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
@@ -107,30 +130,22 @@ export function LiveStatsBar({ initialStats }: LiveStatsBarProps) {
           </div>
         </div>
 
-        {/* Right: Live ticker of movies currently being played */}
-        <div className="flex items-center gap-2 min-w-0 w-full md:w-auto md:flex-1 md:justify-end overflow-x-auto no-scrollbar">
-          {stats.watchingMovies.length > 0 ? (
-            <>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zf-muted)] whitespace-nowrap shrink-0">
-                Acum se vede:
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {stats.watchingMovies.map((item) => (
-                  <Link
-                    key={item.slug}
-                    href={item.slug.startsWith('seriale/') ? `/${item.slug}` : `/film/${item.slug}`}
-                    title={`Vizionează ${item.title} (${item.viewers} ${item.viewers === 1 ? 'spectator' : 'spectatori'})`}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--zf-surface-2)] hover:bg-[var(--zf-surface-hover)] border border-[var(--zf-border)] hover:border-[#f5b800]/60 text-xs font-medium text-[var(--zf-text)] transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Play className="w-2.5 h-2.5 fill-[#f5b800] text-[#f5b800] shrink-0" />
-                    <span className="max-w-[165px] sm:max-w-[210px] truncate">{item.title}</span>
-                    <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--zf-accent-soft)] text-[var(--zf-accent-text)] font-mono tabular-nums text-[10px] font-bold leading-none">
-                      {item.viewers}
-                    </span>
-                  </Link>
-                ))}
+        {/* Right: News-style continuously scrolling compact ticker */}
+        <div className="flex items-center min-w-0 flex-1 overflow-hidden">
+          {tickerItems.length > 0 ? (
+            <div
+              className="zf-ticker-wrap relative w-full overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_16px,black_calc(100%-16px),transparent)]"
+              style={{ '--zf-ticker-duration': `${tickerDurationSec}s` } as React.CSSProperties}
+            >
+              <div className="zf-ticker-track">
+                <div className="flex items-center gap-2 pr-2 shrink-0">
+                  {tickerItems.map((item) => renderTickerCard(item, 'a'))}
+                </div>
+                <div className="flex items-center gap-2 pr-2 shrink-0" aria-hidden="true">
+                  {tickerItems.map((item) => renderTickerCard(item, 'b', true))}
+                </div>
               </div>
-            </>
+            </div>
           ) : (
             <span className="text-[11px] sm:text-xs text-[var(--zf-muted)] whitespace-nowrap">
               Dă play la un film pentru a apărea live aici

@@ -231,3 +231,31 @@ html.light .zf-chat-pulse {
     animation: none;
   }
 }
+
+/* === LIVE WATCHING NEWS-STYLE TICKER === */
+@keyframes zfTickerScroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.zf-ticker-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: zfTickerScroll var(--zf-ticker-duration, 24s) linear infinite;
+}
+
+.zf-ticker-wrap:hover .zf-ticker-track,
+.zf-ticker-wrap:focus-within .zf-ticker-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zf-ticker-track {
+    animation: none;
+  }
+}
