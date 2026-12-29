@@ -30,6 +30,7 @@ interface MovieDashboardProps {
   subtitlesMap: Record<string, SubtitlePublicInfo>;
   loading: boolean;
   syncingSilTv: boolean;
+  syncSilTvLabel?: string;
   togglingId: string | null;
   enrichingId: string | null;
   onRefresh: () => void;
@@ -48,6 +49,7 @@ export function MovieDashboard({
   subtitlesMap,
   loading,
   syncingSilTv,
+  syncSilTvLabel,
   togglingId,
   enrichingId,
   onRefresh,
@@ -192,7 +194,11 @@ export function MovieDashboard({
             ) : (
               <Tv className="w-3.5 h-3.5 text-sky-400" />
             )}
-            <span>{syncingSilTv ? "Sincronizare..." : "Sincronizează pe SilTV"}</span>
+            <span>
+              {syncingSilTv
+                ? `Sincronizare${syncSilTvLabel ? ` ${syncSilTvLabel}` : ''}...`
+                : 'Sincronizează pe SilTV'}
+            </span>
           </button>
 
           <button

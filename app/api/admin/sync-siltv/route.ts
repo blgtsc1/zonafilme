@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { generateSlug } from '@/lib/movieTypes';
 import { checkRateLimit, extractClientIp, requireAdminOrSecret } from '@/lib/serverAuth';
 import { getSubtitleRecord, readSubtitleFile } from '@/lib/subtitleStore';
 
@@ -85,19 +86,29 @@ export async function POST(req: NextRequest) {
 
   const enrichedMovies = incomingList.map((m) => {
     const item: OutgoingZonaFilmeMovie = { ...m };
-    const slug = String(item.slug || '').trim().toLowerCase();
-    if (slug && !item.subtitleVttBase64) {
-      try {
-        const rec = getSubtitleRecord(slug);
-        if (rec?.fileName) {
-          const vttContent = readSubtitleFile(rec.fileName);
-          if (vttContent && vttContent.length > 0 && vttContent.length <= 4 * 1024 * 1024) {
-            item.subtitleVttBase64 = Buffer.from(vttContent, 'utf8').toString('base64');
-            item.subtitleFilename = rec.fileName;
+    const slugCandidates = Array.from(
+      new Set(
+        [
+          String(item.slug || '').trim().toLowerCase(),
+          item.title ? generateSlug(String(item.title)) : '',
+        ].filter(Boolean)
+      )
+    );
+    if (slugCandidates.length > 0 && !item.subtitleVttBase64) {
+      for (const candidateSlug of slugCandidates) {
+        try {
+          const rec = getSubtitleRecord(candidateSlug);
+          if (rec?.fileName) {
+            const vttContent = readSubtitleFile(rec.fileName);
+            if (vttContent && vttContent.length > 0 && vttContent.length <= 4 * 1024 * 1024) {
+              item.subtitleVttBase64 = Buffer.from(vttContent, 'utf8').toString('base64');
+              item.subtitleFilename = rec.fileName;
+              break;
+            }
           }
+        } catch {
+          // Non-fatal: sync movie even if subtitle file cannot be read
         }
-      } catch {
-        // Non-fatal: sync movie even if subtitle file cannot be read
       }
     }
     return item;
