@@ -462,18 +462,46 @@ export async function GET(req: NextRequest) {
     let episodeTitle = '';
     let episodeDuration = 0;
     if (isTv && reqSeason > 0 && reqEpisode > 0) {
+      const s = Math.trunc(reqSeason);
+      const e = Math.trunc(reqEpisode);
+      const isGenericEpName = (name: string) =>
+        /^(episod(?:ul|e)?\s*\d+|ep\.?\s*\d+)$/i.test(name.trim());
       try {
-        const epRes = await fetchTmdb(
-          `/tv/${tmdbId}/season/${Math.trunc(reqSeason)}/episode/${Math.trunc(reqEpisode)}?language=ro-RO`,
-          apiKey
-        );
+        const epRes = await fetchTmdb(`/tv/${tmdbId}/season/${s}/episode/${e}?language=ro-RO`, apiKey);
+        let epFound = false;
         if (epRes.ok) {
+          epFound = true;
           const epData = (await epRes.json()) as { name?: string; runtime?: number | null };
           episodeTitle = String(epData?.name || '').trim().slice(0, 200);
           episodeDuration =
             typeof epData?.runtime === 'number' && epData.runtime > 0
               ? Math.min(Math.trunc(epData.runtime), 1000)
               : 0;
+        }
+        // Fallback to en-US if Romanian episode title is empty/generic or runtime is missing
+        if (!episodeTitle || isGenericEpName(episodeTitle) || episodeDuration === 0) {
+          const epEnRes = await fetchTmdb(
+            `/tv/${tmdbId}/season/${s}/episode/${e}?language=en-US`,
+            apiKey
+          );
+          if (epEnRes.ok) {
+            epFound = true;
+            const epEnData = (await epEnRes.json()) as { name?: string; runtime?: number | null };
+            const enName = String(epEnData?.name || '').trim().slice(0, 200);
+            if ((!episodeTitle || isGenericEpName(episodeTitle)) && enName) {
+              episodeTitle = enName;
+            }
+            if (
+              episodeDuration === 0 &&
+              typeof epEnData?.runtime === 'number' &&
+              epEnData.runtime > 0
+            ) {
+              episodeDuration = Math.min(Math.trunc(epEnData.runtime), 1000);
+            }
+          }
+        }
+        if (epFound && episodeDuration === 0 && resolvedDuration > 0) {
+          episodeDuration = resolvedDuration;
         }
       } catch {
         // optional episode metadata

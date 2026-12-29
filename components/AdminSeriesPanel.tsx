@@ -135,6 +135,9 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
   const [bulkSubProgress, setBulkSubProgress] = useState<string | null>(null);
   const [enrichingSeriesId, setEnrichingSeriesId] = useState<string | null>(null);
   const [bulkTmdbProgress, setBulkTmdbProgress] = useState<string | null>(null);
+  const [fetchingEpTmdbForm, setFetchingEpTmdbForm] = useState(false);
+  const [tmdbEpId, setTmdbEpId] = useState<string | null>(null);
+  const [bulkEpTmdbProgress, setBulkEpTmdbProgress] = useState<string | null>(null);
 
   const authHeaders = useCallback(async () => {
     const token = await user.getIdToken();
@@ -883,6 +886,214 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
     }
   };
 
+  const handleFetchTmdbForEpisodeForm = async () => {
+    if (!activeSeries) return;
+    const sNum = Math.max(1, Number(epSeason) || 1);
+    const eNum = Math.max(1, Number(epNumber) || 1);
+    const code = formatSeasonEpisodeCode(sNum, eNum);
+    setFetchingEpTmdbForm(true);
+    try {
+      const data = await fetchTmdbTvData(activeSeries.tmdbId || activeSeries.title, {
+        year: activeSeries.year,
+        season: sNum,
+        episode: eNum,
+      });
+      if (!data) {
+        onNotify('error', `Nu s-au găsit date TMDB pentru „${activeSeries.title}” (${code}).`);
+        return;
+      }
+      const foundTitle = data.episodeTitle?.trim() || '';
+      const foundDur =
+        typeof data.episodeDuration === 'number' && data.episodeDuration > 0
+          ? data.episodeDuration
+          : 0;
+      if (!foundTitle && !foundDur) {
+        onNotify(
+          'error',
+          `Serialul „${activeSeries.title}” există pe TMDB, dar episodul ${code} nu are încă titlu sau durată publicate.`
+        );
+        return;
+      }
+      if (foundTitle) setEpTitle(foundTitle);
+      if (foundDur > 0) setEpDuration(String(foundDur));
+      onNotify(
+        'success',
+        `TMDB ${code}: ${foundTitle ? `„${foundTitle}”` : 'titlu neschimbat'}${foundDur > 0 ? ` · ${foundDur} min` : ''}.`
+      );
+    } finally {
+      setFetchingEpTmdbForm(false);
+    }
+  };
+
+  const handleTmdbForSingleEpisode = async (ep: EpisodeRecord) => {
+    if (!activeSeries) return;
+    const code = formatSeasonEpisodeCode(ep.seasonNumber, ep.episodeNumber);
+    setTmdbEpId(ep.id);
+    try {
+      const data = await fetchTmdbTvData(activeSeries.tmdbId || activeSeries.title, {
+        year: activeSeries.year,
+        season: ep.seasonNumber,
+        episode: ep.episodeNumber,
+      });
+      if (!data) {
+        onNotify('error', `Nu s-au găsit date TMDB pentru „${activeSeries.title}” (${code}).`);
+        return;
+      }
+      const foundTitle = data.episodeTitle?.trim() || '';
+      const foundDur =
+        typeof data.episodeDuration === 'number' && data.episodeDuration > 0
+          ? data.episodeDuration
+          : 0;
+      if (!foundTitle && !foundDur) {
+        onNotify(
+          'error',
+          `Serialul există pe TMDB, dar episodul ${code} nu are încă titlu sau durată publicate.`
+        );
+        return;
+      }
+      const headers = await authHeaders();
+      const res = await fetch('/api/admin/series', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          action: 'updateEpisode',
+          seriesId: activeSeries.id,
+          episodeId: ep.id,
+          ...(foundTitle ? { title: foundTitle } : {}),
+          ...(foundDur > 0 ? { duration: foundDur } : {}),
+        }),
+      });
+      const saved = (await res.json()) as { series?: SeriesRecord[]; error?: string };
+      if (!res.ok) {
+        onNotify('error', saved.error || `Nu s-a putut actualiza episodul ${code}.`);
+        return;
+      }
+      if (Array.isArray(saved.series)) applyServerList(saved.series);
+      if (editingEpId === ep.id) {
+        if (foundTitle) setEpTitle(foundTitle);
+        if (foundDur > 0) setEpDuration(String(foundDur));
+      }
+      onNotify(
+        'success',
+        `TMDB actualizat pentru ${code}${foundTitle ? `: „${foundTitle}”` : ''}${foundDur > 0 ? ` · ${foundDur} min` : ''}.`
+      );
+    } finally {
+      setTmdbEpId(null);
+    }
+  };
+
+  const handleBulkTmdbForEpisodes = async () => {
+    if (!activeSeries) return;
+    let resolvedTmdbId = activeSeries.tmdbId || '';
+    let resolvedYear = activeSeries.year;
+    let seriesUpdated = false;
+    let updatedCount = 0;
+
+    try {
+      const headers = await authHeaders();
+      if (
+        !activeSeries.tmdbId ||
+        !activeSeries.rating ||
+        !activeSeries.posterUrl ||
+        !activeSeries.description
+      ) {
+        setBulkEpTmdbProgress('serial...');
+        const seriesTmdb = await fetchTmdbTvData(activeSeries.tmdbId || activeSeries.title, {
+          year: activeSeries.year,
+        });
+        if (seriesTmdb) {
+          resolvedTmdbId = seriesTmdb.tmdbId || resolvedTmdbId;
+          resolvedYear = seriesTmdb.year || resolvedYear;
+          const sRes = await fetch('/api/admin/series', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              action: 'updateSeries',
+              id: activeSeries.id,
+              title: activeSeries.title || seriesTmdb.title,
+              slug: activeSeries.slug,
+              year: seriesTmdb.year || activeSeries.year,
+              rating:
+                seriesTmdb.rating && seriesTmdb.rating > 0
+                  ? seriesTmdb.rating
+                  : activeSeries.rating,
+              genres:
+                Array.isArray(seriesTmdb.genres) && seriesTmdb.genres.length > 0
+                  ? seriesTmdb.genres
+                  : activeSeries.genres,
+              description: seriesTmdb.description || activeSeries.description,
+              cast: seriesTmdb.cast || activeSeries.cast,
+              posterUrl: seriesTmdb.posterUrl || activeSeries.posterUrl,
+              backdropUrl: seriesTmdb.backdropUrl || activeSeries.backdropUrl,
+              trailerUrl: activeSeries.trailerUrl || seriesTmdb.trailerUrl || '',
+              tmdbId: seriesTmdb.tmdbId || activeSeries.tmdbId || '',
+              status: activeSeries.status,
+            }),
+          });
+          const sData = (await sRes.json().catch(() => null)) as {
+            series?: SeriesRecord[];
+          } | null;
+          if (sRes.ok && Array.isArray(sData?.series)) {
+            applyServerList(sData.series);
+            seriesUpdated = true;
+          }
+        }
+      }
+
+      const episodes = activeSeries.episodes;
+      for (let i = 0; i < episodes.length; i++) {
+        const ep = episodes[i];
+        const code = formatSeasonEpisodeCode(ep.seasonNumber, ep.episodeNumber);
+        setBulkEpTmdbProgress(`${code} (${i + 1}/${episodes.length})`);
+        const epTmdb = await fetchTmdbTvData(resolvedTmdbId || activeSeries.title, {
+          year: resolvedYear,
+          season: ep.seasonNumber,
+          episode: ep.episodeNumber,
+        });
+        const foundTitle = epTmdb?.episodeTitle?.trim() || '';
+        const foundDur =
+          typeof epTmdb?.episodeDuration === 'number' && epTmdb.episodeDuration > 0
+            ? epTmdb.episodeDuration
+            : 0;
+        if (foundTitle || foundDur > 0) {
+          const eRes = await fetch('/api/admin/series', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              action: 'updateEpisode',
+              seriesId: activeSeries.id,
+              episodeId: ep.id,
+              ...(foundTitle ? { title: foundTitle } : {}),
+              ...(foundDur > 0 ? { duration: foundDur } : {}),
+            }),
+          });
+          const eData = (await eRes.json().catch(() => null)) as {
+            series?: SeriesRecord[];
+          } | null;
+          if (eRes.ok && Array.isArray(eData?.series)) {
+            applyServerList(eData.series);
+            updatedCount += 1;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+
+      if (updatedCount > 0 || seriesUpdated) {
+        onNotify(
+          'success',
+          `TMDB actualizat: ${updatedCount}/${episodes.length} episoade completate${seriesUpdated ? ' + detalii serial actualizate' : ''}.`
+        );
+      } else {
+        onNotify(
+          'error',
+          `TMDB nu are încă detalii (titlu/durată) pentru episoadele serialului „${activeSeries.title}”.`
+        );
+      }
+    } finally {
+      setBulkEpTmdbProgress(null);
+    }
+  };
+
   const handleBulkAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeSeries) return;
@@ -1557,7 +1768,21 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={Boolean(bulkSubProgress) || activeSeries.episodes.length === 0}
+            disabled={Boolean(bulkEpTmdbProgress) || Boolean(bulkSubProgress)}
+            onClick={() => void handleBulkTmdbForEpisodes()}
+            title="Actualizează informațiile serialului și completează automat titlul și durata fiecărui episod din TMDB"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            {bulkEpTmdbProgress ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            {bulkEpTmdbProgress ? `TMDB ${bulkEpTmdbProgress}` : 'TMDB Episoade'}
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(bulkSubProgress) || Boolean(bulkEpTmdbProgress) || activeSeries.episodes.length === 0}
             onClick={() => void handleBulkAutoSubtitles()}
             title="Caută și atașează automat subtitrări RO online (OpenSubtitles / SubDL + traducere EN→RO) pentru toate episoadele fără subtitrare"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-bold cursor-pointer disabled:opacity-50"
@@ -1662,26 +1887,46 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
         onSubmit={handleSaveEpisode}
         className="rounded-2xl bg-[#111318] border border-white/[0.08] p-5 space-y-4"
       >
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-sm font-bold text-zinc-100">
             {editingEpId ? 'Editează episod' : 'Adaugă episod'}
           </h3>
-          {editingEpId && (
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setEditingEpId(null);
-                setEpTitle('');
-                setEpUrl('');
-                setEpDuration('');
-                setEpSubFile(null);
-                setEpNumber(String(suggestNextEpisode(activeSeries, Number(epSeason) || 1)));
-              }}
-              className="text-xs text-zinc-400 hover:text-white cursor-pointer"
+              disabled={fetchingEpTmdbForm}
+              onClick={() => void handleFetchTmdbForEpisodeForm()}
+              title="Preia automat titlul și durata episodului curent din TMDB"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-xs font-bold cursor-pointer disabled:opacity-50"
             >
-              Anulează editarea
+              {fetchingEpTmdbForm ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              TMDB{' '}
+              {formatSeasonEpisodeCode(
+                Math.max(1, Number(epSeason) || 1),
+                Math.max(1, Number(epNumber) || 1)
+              )}
             </button>
-          )}
+            {editingEpId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingEpId(null);
+                  setEpTitle('');
+                  setEpUrl('');
+                  setEpDuration('');
+                  setEpSubFile(null);
+                  setEpNumber(String(suggestNextEpisode(activeSeries, Number(epSeason) || 1)));
+                }}
+                className="text-xs text-zinc-400 hover:text-white cursor-pointer"
+              >
+                Anulează editarea
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
@@ -1846,6 +2091,11 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
                       <p className="text-sm font-semibold text-zinc-100 truncate">
                         {ep.title || `Episodul ${ep.episodeNumber}`}
                       </p>
+                      {ep.duration ? (
+                        <span className="text-[11px] text-zinc-400 shrink-0">
+                          {ep.duration} min
+                        </span>
+                      ) : null}
                       {ep.subtitleUrl && (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-bold shrink-0">
                           <Captions className="w-3 h-3" />
@@ -1858,6 +2108,20 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={tmdbEpId === ep.id || Boolean(bulkEpTmdbProgress)}
+                    onClick={() => void handleTmdbForSingleEpisode(ep)}
+                    title="Completează automat titlul și durata acestui episod din TMDB"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {tmdbEpId === ep.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    TMDB
+                  </button>
                   <button
                     type="button"
                     disabled={autoSubEpId === ep.id || Boolean(bulkSubProgress)}
