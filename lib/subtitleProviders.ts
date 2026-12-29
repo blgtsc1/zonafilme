@@ -116,11 +116,52 @@ async function fetchBoundedBuffer(url: string, headers: Record<string, string> =
   return Buffer.from(ab);
 }
 
+export interface EpisodeMatchTarget {
+  seasonNumber?: number;
+  episodeNumber?: number;
+}
+
+function matchEpisodeTag(
+  rawName: string,
+  seasonNumber?: number,
+  episodeNumber?: number
+): 'match' | 'mismatch' | 'unknown' {
+  if (!seasonNumber || !episodeNumber || seasonNumber <= 0 || episodeNumber <= 0) {
+    return 'unknown';
+  }
+  const s = Math.trunc(seasonNumber);
+  const e = Math.trunc(episodeNumber);
+  const text = rawName || '';
+
+  const patterns: RegExp[] = [
+    /\bS(\d{1,2})\s*[-._ ]?\s*E(\d{1,3})\b/gi,
+    /\b(\d{1,2})x(\d{1,3})\b/gi,
+    /\bSeason\s*(\d{1,2})\D{1,12}Episode\s*(\d{1,3})\b/gi,
+  ];
+
+  let foundAnyTag = false;
+  for (const rx of patterns) {
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(text)) !== null) {
+      foundAnyTag = true;
+      if (Number(m[1]) === s && Number(m[2]) === e) {
+        return 'match';
+      }
+    }
+  }
+
+  return foundAnyTag ? 'mismatch' : 'unknown';
+}
+
 /**
  * Minimal pure-Node ZIP extractor supporting Stored (0) and Deflate (8) entries.
- * Extracts the largest valid .srt or .vtt subtitle file from a ZIP archive.
+ * Extracts the best matching .srt or .vtt subtitle file from a ZIP archive
+ * (preferring exact SxxExx matches when extracting for a TV episode).
  */
-export function extractSubtitleFromZipBuffer(zipBuf: Buffer): { buffer: Buffer; filename: string } {
+export function extractSubtitleFromZipBuffer(
+  zipBuf: Buffer,
+  episodeTarget?: EpisodeMatchTarget
+): { buffer: Buffer; filename: string } {
   if (zipBuf.length < 22) {
     throw new Error('Arhiva ZIP este invalidă.');
   }
@@ -141,7 +182,14 @@ export function extractSubtitleFromZipBuffer(zipBuf: Buffer): { buffer: Buffer; 
   const totalEntries = zipBuf.readUInt16LE(eocdOffset + 10);
   let cdOffset = zipBuf.readUInt32LE(eocdOffset + 16);
 
-  let best: { filename: string; size: number; compMethod: number; compSize: number; localOffset: number } | null = null;
+  type ZipEntry = {
+    filename: string;
+    size: number;
+    compMethod: number;
+    compSize: number;
+    localOffset: number;
+  };
+  const candidates: ZipEntry[] = [];
 
   for (let idx = 0; idx < totalEntries && cdOffset + 46 <= zipBuf.length; idx += 1) {
     if (zipBuf.readUInt32LE(cdOffset) !== 0x02014b50) break;
@@ -160,14 +208,45 @@ export function extractSubtitleFromZipBuffer(zipBuf: Buffer): { buffer: Buffer; 
     if (uncompSize > MAX_DOWNLOAD_BYTES || compSize > MAX_DOWNLOAD_BYTES) continue;
     if (compMethod !== 0 && compMethod !== 8) continue;
 
-    if (!best || uncompSize > best.size) {
-      best = { filename, size: uncompSize, compMethod, compSize, localOffset };
+    candidates.push({ filename, size: uncompSize, compMethod, compSize, localOffset });
+  }
+
+  if (candidates.length === 0) {
+    throw new Error('Arhiva ZIP nu conține fișiere .srt sau .vtt valide.');
+  }
+
+  const wantEpisode =
+    Boolean(episodeTarget?.seasonNumber && episodeTarget.seasonNumber > 0) &&
+    Boolean(episodeTarget?.episodeNumber && episodeTarget.episodeNumber > 0);
+
+  let pool = candidates;
+  if (wantEpisode) {
+    const exactMatches = candidates.filter(
+      (c) => matchEpisodeTag(c.filename, episodeTarget?.seasonNumber, episodeTarget?.episodeNumber) === 'match'
+    );
+    if (exactMatches.length > 0) {
+      pool = exactMatches;
+    } else if (candidates.length > 1) {
+      const hasOtherEpisodes = candidates.some(
+        (c) =>
+          matchEpisodeTag(c.filename, episodeTarget?.seasonNumber, episodeTarget?.episodeNumber) === 'mismatch'
+      );
+      if (hasOtherEpisodes) {
+        throw new Error(
+          `Arhiva ZIP (pachet sezon) nu conține episodul S${String(episodeTarget?.seasonNumber).padStart(2, '0')}E${String(episodeTarget?.episodeNumber).padStart(2, '0')}.`
+        );
+      }
     }
   }
 
-  if (!best) {
-    throw new Error('Arhiva ZIP nu conține fișiere .srt sau .vtt valide.');
-  }
+  // Prefer Romanian-tagged entries inside multi-language ZIPs, then largest subtitle file
+  pool.sort((a, b) => {
+    const aRo = /(\.|_|-|\/)(ro|rum|ron|romana|romanian)(\.|_|-|$)/i.test(a.filename) ? 1 : 0;
+    const bRo = /(\.|_|-|\/)(ro|rum|ron|romana|romanian)(\.|_|-|$)/i.test(b.filename) ? 1 : 0;
+    if (aRo !== bRo) return bRo - aRo;
+    return b.size - a.size;
+  });
+  const best = pool[0];
 
   if (best.localOffset + 30 > zipBuf.length || zipBuf.readUInt32LE(best.localOffset) !== 0x04034b50) {
     throw new Error('Header ZIP local invalid.');
@@ -189,7 +268,12 @@ export function extractSubtitleFromZipBuffer(zipBuf: Buffer): { buffer: Buffer; 
   return { buffer: out, filename: baseName };
 }
 
-function scoreReleaseName(name: string, lang: 'ro' | 'en', providerBonus: number): number {
+function scoreReleaseName(
+  name: string,
+  lang: 'ro' | 'en',
+  providerBonus: number,
+  episodeTarget?: EpisodeMatchTarget
+): number {
   const s = name.toLowerCase();
   let score = providerBonus + (lang === 'ro' ? 100 : 20);
   if (/web[\s._-]?dl|webrip|amzn|nf|dsnp|atvp|max|hbo/.test(s)) score += 20;
@@ -198,6 +282,11 @@ function scoreReleaseName(name: string, lang: 'ro' | 'en', providerBonus: number
   if (/720p/.test(s)) score += 5;
   if (/hdts|hdcam|telesync|camrip|\bcam\b|\bts\b/.test(s)) score -= 35;
   if (/\.ro\.|romana|romanian|sub[\s._-]?ro/.test(s)) score += 8;
+  if (episodeTarget?.seasonNumber && episodeTarget?.episodeNumber) {
+    const epMatch = matchEpisodeTag(name, episodeTarget.seasonNumber, episodeTarget.episodeNumber);
+    if (epMatch === 'match') score += 30;
+    else if (epMatch === 'mismatch') score -= 90;
+  }
   return score;
 }
 
@@ -317,18 +406,48 @@ async function searchOpenSubtitlesApi(params: {
           language?: string;
           release?: string;
           hearing_impaired?: boolean;
+          feature_details?: {
+            season_number?: number;
+            episode_number?: number;
+          };
           files?: Array<{ file_id?: number; file_name?: string }>;
         };
       }>;
     };
+    const epTarget = isTvEpisode
+      ? { seasonNumber: params.seasonNumber, episodeNumber: params.episodeNumber }
+      : undefined;
     const out: OnlineSubtitleCandidate[] = [];
     for (const item of data.data || []) {
       const file = item.attributes?.files?.[0];
       if (!file?.file_id) continue;
+      if (isTvEpisode) {
+        const fd = item.attributes?.feature_details;
+        if (
+          typeof fd?.season_number === 'number' &&
+          fd.season_number > 0 &&
+          fd.season_number !== params.seasonNumber
+        ) {
+          continue;
+        }
+        if (
+          typeof fd?.episode_number === 'number' &&
+          fd.episode_number > 0 &&
+          fd.episode_number !== params.episodeNumber
+        ) {
+          continue;
+        }
+      }
       const langRaw = (item.attributes?.language || '').toLowerCase();
       const language: 'ro' | 'en' = langRaw.startsWith('ro') ? 'ro' : 'en';
       if (language === 'en' && !params.includeEnglish) continue;
       const releaseName = (item.attributes?.release || file.file_name || 'subtitrare.srt').slice(0, 160);
+      if (
+        isTvEpisode &&
+        matchEpisodeTag(releaseName, params.seasonNumber, params.episodeNumber) === 'mismatch'
+      ) {
+        continue;
+      }
       out.push({
         id: `osapi_${file.file_id}`,
         provider: 'opensubtitles',
@@ -337,7 +456,9 @@ async function searchOpenSubtitlesApi(params: {
         releaseName,
         downloadRef: String(file.file_id),
         hearingImpaired: Boolean(item.attributes?.hearing_impaired),
-        score: scoreReleaseName(releaseName, language, 35) - (item.attributes?.hearing_impaired ? 5 : 0),
+        score:
+          scoreReleaseName(releaseName, language, 35, epTarget) -
+          (item.attributes?.hearing_impaired ? 5 : 0),
       });
     }
     return out;
@@ -399,11 +520,42 @@ async function searchSubdlApi(params: {
         lang?: string;
         url?: string;
         hi?: boolean;
+        season?: number;
+        episode?: number;
+        episode_from?: number;
+        episode_end?: number;
+        full_season?: boolean;
       }>;
     };
+    const epTarget = isTvEpisode
+      ? { seasonNumber: params.seasonNumber, episodeNumber: params.episodeNumber }
+      : undefined;
     const out: OnlineSubtitleCandidate[] = [];
     for (const item of data.subtitles || []) {
       if (!item.url) continue;
+      if (isTvEpisode) {
+        if (typeof item.season === 'number' && item.season > 0 && item.season !== params.seasonNumber) {
+          continue;
+        }
+        if (!item.full_season) {
+          if (
+            typeof item.episode_from === 'number' &&
+            typeof item.episode_end === 'number' &&
+            item.episode_from > 0 &&
+            item.episode_end >= item.episode_from &&
+            (params.episodeNumber! < item.episode_from || params.episodeNumber! > item.episode_end)
+          ) {
+            continue;
+          }
+          if (
+            typeof item.episode === 'number' &&
+            item.episode > 0 &&
+            item.episode !== params.episodeNumber
+          ) {
+            continue;
+          }
+        }
+      }
       const langRaw = (item.lang || '').toLowerCase();
       const language: 'ro' | 'en' = langRaw.startsWith('ro') || langRaw.includes('roman') ? 'ro' : 'en';
       if (language === 'en' && !params.includeEnglish) continue;
@@ -411,6 +563,13 @@ async function searchSubdlApi(params: {
         ? item.url
         : `https://dl.subdl.com${item.url.startsWith('/') ? '' : '/'}${item.url}`;
       const releaseName = (item.release_name || item.name || 'subtitrare.srt').slice(0, 160);
+      if (
+        isTvEpisode &&
+        !item.full_season &&
+        matchEpisodeTag(releaseName, params.seasonNumber, params.episodeNumber) === 'mismatch'
+      ) {
+        continue;
+      }
       out.push({
         id: `subdl_${Buffer.from(fullUrl).toString('base64url').slice(0, 14)}`,
         provider: 'subdl',
@@ -419,7 +578,10 @@ async function searchSubdlApi(params: {
         releaseName,
         downloadRef: fullUrl,
         hearingImpaired: Boolean(item.hi),
-        score: scoreReleaseName(releaseName, language, 30) - (item.hi ? 5 : 0),
+        score:
+          scoreReleaseName(releaseName, language, 30, epTarget) -
+          (item.hi ? 5 : 0) -
+          (item.full_season ? 15 : 0),
       });
     }
     return out;
@@ -466,6 +628,9 @@ async function searchOpenSubtitlesPublic(params: {
         movieReleaseName?: string;
       }>;
     };
+    const epTarget = isTvEpisode
+      ? { seasonNumber: params.seasonNumber, episodeNumber: params.episodeNumber }
+      : undefined;
     const out: OnlineSubtitleCandidate[] = [];
     for (const item of data.subtitles || []) {
       if (!item.url || !isAllowedDownloadHost(item.url)) continue;
@@ -475,6 +640,12 @@ async function searchOpenSubtitlesPublic(params: {
       if (!isRo && !(isEn && params.includeEnglish)) continue;
       const language: 'ro' | 'en' = isRo ? 'ro' : 'en';
       const releaseName = (item.movieReleaseName || item.subtitleFileName || 'subtitrare.srt').slice(0, 160);
+      if (
+        isTvEpisode &&
+        matchEpisodeTag(releaseName, params.seasonNumber, params.episodeNumber) === 'mismatch'
+      ) {
+        continue;
+      }
       out.push({
         id: `ospub_${item.id || out.length}`,
         provider: 'opensubtitles_public',
@@ -482,7 +653,7 @@ async function searchOpenSubtitlesPublic(params: {
         language,
         releaseName,
         downloadRef: item.url,
-        score: scoreReleaseName(releaseName, language, 20),
+        score: scoreReleaseName(releaseName, language, 20, epTarget),
       });
     }
     return out;
@@ -574,6 +745,8 @@ export async function downloadOnlineSubtitle(candidate: {
   provider: SubtitleProviderId;
   downloadRef: string;
   releaseName?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
 }): Promise<{ buffer: Buffer; filename: string }> {
   const fallbackName = (candidate.releaseName || 'subtitrare.srt')
     .replace(/[^a-zA-Z0-9._ -]/g, '_')
@@ -610,7 +783,10 @@ export async function downloadOnlineSubtitle(candidate: {
     const rawBuf = await fetchBoundedBuffer(candidate.downloadRef);
     // Check ZIP magic bytes PK\x03\x04
     if (rawBuf.length > 4 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b) {
-      return extractSubtitleFromZipBuffer(rawBuf);
+      return extractSubtitleFromZipBuffer(rawBuf, {
+        seasonNumber: candidate.seasonNumber,
+        episodeNumber: candidate.episodeNumber,
+      });
     }
     return { buffer: rawBuf, filename: fallbackName.endsWith('.srt') ? fallbackName : `${fallbackName}.srt` };
   }
@@ -744,7 +920,11 @@ export async function autoFetchAndSaveSubtitle(input: {
   // Try up to 4 Romanian candidates in ranked order
   for (const candidate of roCandidates.slice(0, 4)) {
     try {
-      const { buffer, filename } = await downloadOnlineSubtitle(candidate);
+      const { buffer, filename } = await downloadOnlineSubtitle({
+        ...candidate,
+        seasonNumber: input.seasonNumber,
+        episodeNumber: input.episodeNumber,
+      });
       const rec = saveManualSubtitle({
         slug: input.slug,
         buffer,
@@ -769,7 +949,11 @@ export async function autoFetchAndSaveSubtitle(input: {
   if (input.allowTranslateFallback !== false && enCandidates.length > 0) {
     for (const candidate of enCandidates.slice(0, 2)) {
       try {
-        const { buffer, filename } = await downloadOnlineSubtitle(candidate);
+        const { buffer, filename } = await downloadOnlineSubtitle({
+          ...candidate,
+          seasonNumber: input.seasonNumber,
+          episodeNumber: input.episodeNumber,
+        });
         const enVtt = convertSubtitleBufferToVtt(buffer);
         const roVtt = await translateVttToRomanian(enVtt);
         const rec = saveManualSubtitle({

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link';
 import type { User } from 'firebase/auth';
 import {
+  AlertTriangle,
   ArrowLeft,
   Captions,
   ExternalLink,
@@ -31,8 +32,9 @@ import {
   type SeriesRecord,
   type SeriesStatus,
 } from '@/lib/seriesTypes';
+import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
 import { PosterThumbnail } from './PosterThumbnail';
-import { readFileAsBase64 } from './SubtitleManagerModal';
+import { SubtitleManagerModal, readFileAsBase64 } from './SubtitleManagerModal';
 
 interface AdminSeriesPanelProps {
   user: User;
@@ -138,6 +140,8 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
   const [fetchingEpTmdbForm, setFetchingEpTmdbForm] = useState(false);
   const [tmdbEpId, setTmdbEpId] = useState<string | null>(null);
   const [bulkEpTmdbProgress, setBulkEpTmdbProgress] = useState<string | null>(null);
+  const [subtitlesMap, setSubtitlesMap] = useState<Record<string, SubtitlePublicInfo>>({});
+  const [subModalEpisode, setSubModalEpisode] = useState<EpisodeRecord | null>(null);
 
   const authHeaders = useCallback(async () => {
     const token = await user.getIdToken();
@@ -170,6 +174,16 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
       }
       if (Array.isArray(data.series)) {
         applyServerList(data.series);
+      }
+      const subRes = await fetch('/api/admin/subtitles', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      }).catch(() => null);
+      if (subRes && subRes.ok) {
+        const subData = (await subRes.json()) as { subtitles?: Record<string, SubtitlePublicInfo> };
+        if (subData.subtitles && typeof subData.subtitles === 'object') {
+          setSubtitlesMap(subData.subtitles);
+        }
       }
     } catch {
       onNotify('error', 'Eroare de rețea la încărcarea serialelor.');
@@ -391,13 +405,15 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
         if (!res.ok) return null;
         const data = (await res.json()) as {
           found?: boolean;
-          subtitle?: { url?: string } | null;
+          subtitle?: SubtitlePublicInfo | null;
           providerLabel?: string;
           translated?: boolean;
         };
         if (data.found && data.subtitle?.url) {
+          const savedSub = data.subtitle;
+          setSubtitlesMap((prev) => ({ ...prev, [subSlug]: savedSub }));
           return {
-            url: data.subtitle.url,
+            url: savedSub.url,
             providerLabel: data.providerLabel || 'online',
             translated: Boolean(data.translated),
           };
@@ -682,12 +698,14 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
           contentBase64,
         }),
       });
-      const data = (await res.json()) as { subtitle?: { url?: string }; error?: string };
+      const data = (await res.json()) as { subtitle?: SubtitlePublicInfo; error?: string };
       if (!res.ok || !data.subtitle?.url) {
         onNotify('error', data.error || 'Nu s-a putut încărca subtitrarea.');
         return null;
       }
-      return data.subtitle.url;
+      const savedSub = data.subtitle;
+      setSubtitlesMap((prev) => ({ ...prev, [subSlug]: savedSub }));
+      return savedSub.url;
     } catch {
       onNotify('error', 'Eroare la încărcarea subtitrării.');
       return null;
@@ -1158,6 +1176,38 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
       onNotify('error', 'Eroare la adăugarea multiplă.');
     } finally {
       setBulkSaving(false);
+    }
+  };
+
+  const handleEpisodeSubtitleModalUpdated = async (
+    subSlug: string,
+    subtitle: SubtitlePublicInfo | null
+  ) => {
+    setSubtitlesMap((prev) => {
+      const next = { ...prev };
+      if (subtitle) next[subSlug] = subtitle;
+      else delete next[subSlug];
+      return next;
+    });
+    if (!activeSeries || !subModalEpisode) return;
+    try {
+      const headers = await authHeaders();
+      const res = await fetch('/api/admin/series', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          action: 'updateEpisode',
+          seriesId: activeSeries.id,
+          episodeId: subModalEpisode.id,
+          subtitleUrl: subtitle?.url || '',
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as { series?: SeriesRecord[] } | null;
+      if (res.ok && Array.isArray(data?.series)) {
+        applyServerList(data.series);
+      }
+    } catch {
+      // non-fatal; lookup API will still resolve by slug
     }
   };
 
@@ -2077,7 +2127,19 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
           </div>
         ) : (
           <div className="space-y-2">
-            {visibleEpisodes.map((ep) => (
+            {visibleEpisodes.map((ep) => {
+              const epSubSlug = getEpisodeSubtitleSlug(
+                activeSeries.slug,
+                ep.seasonNumber,
+                ep.episodeNumber
+              );
+              const epSubInfo = subtitlesMap[epSubSlug] || null;
+              const normalizedUrl = ep.watchUrl.trim();
+              const isDuplicateUrl =
+                normalizedUrl.length > 0 &&
+                activeSeries.episodes.filter((other) => other.watchUrl.trim() === normalizedUrl)
+                  .length > 1;
+              return (
               <div
                 key={ep.id}
                 className="rounded-xl bg-[#111318] border border-white/[0.08] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -2087,7 +2149,7 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
                     {formatSeasonEpisodeCode(ep.seasonNumber, ep.episodeNumber)}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <p className="text-sm font-semibold text-zinc-100 truncate">
                         {ep.title || `Episodul ${ep.episodeNumber}`}
                       </p>
@@ -2096,18 +2158,38 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
                           {ep.duration} min
                         </span>
                       ) : null}
-                      {ep.subtitleUrl && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-bold shrink-0">
+                      {(ep.subtitleUrl || epSubInfo) && (
+                        <span
+                          title={epSubInfo?.releaseName || 'Subtitrare RO atașată'}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-bold shrink-0"
+                        >
                           <Captions className="w-3 h-3" />
                           RO
+                          {epSubInfo?.offsetSec
+                            ? ` (${epSubInfo.offsetSec > 0 ? `+${epSubInfo.offsetSec}` : epSubInfo.offsetSec}s)`
+                            : ''}
+                        </span>
+                      )}
+                      {isDuplicateUrl && (
+                        <span
+                          title="Atenție: acest link video este identic cu al altui episod din acest serial!"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-bold shrink-0"
+                        >
+                          <AlertTriangle className="w-3 h-3" />
+                          Link duplicat
                         </span>
                       )}
                     </div>
                     <p className="text-[11px] font-mono text-zinc-500 truncate">{ep.watchUrl}</p>
+                    {epSubInfo?.releaseName && (
+                      <p className="text-[10px] font-mono text-emerald-400/75 truncate">
+                        SUB: {epSubInfo.releaseName}
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     disabled={tmdbEpId === ep.id || Boolean(bulkEpTmdbProgress)}
@@ -2136,13 +2218,24 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
                     )}
                     Auto SUB
                   </button>
-                  <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#171A21] hover:bg-[#1E222B] border border-white/[0.08] text-zinc-300 text-xs cursor-pointer">
+                  <button
+                    type="button"
+                    onClick={() => setSubModalEpisode(ep)}
+                    title="Deschide managerul de subtitrări (alegi altă variantă online, sincronizezi decalajul sau încarci .srt)"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-semibold cursor-pointer"
+                  >
+                    <Captions className="w-3.5 h-3.5" />
+                    Manager SUB
+                  </button>
+                  <label
+                    title="Încarcă rapid fișier .srt/.vtt din calculator"
+                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#171A21] hover:bg-[#1E222B] border border-white/[0.08] text-zinc-300 text-xs cursor-pointer"
+                  >
                     {uploadingSubEpId === ep.id ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
                       <Upload className="w-3.5 h-3.5" />
                     )}
-                    SUB
                     <input
                       type="file"
                       accept=".srt,.vtt"
@@ -2181,10 +2274,39 @@ export function AdminSeriesPanel({ user, onNotify, onCountChange }: AdminSeriesP
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
+
+      {subModalEpisode && activeSeries && (() => {
+        const epSubSlug = getEpisodeSubtitleSlug(
+          activeSeries.slug,
+          subModalEpisode.seasonNumber,
+          subModalEpisode.episodeNumber
+        );
+        const modalTarget = {
+          slug: activeSeries.slug,
+          title: activeSeries.title,
+          year: activeSeries.year,
+          tmdbId: activeSeries.tmdbId,
+        };
+        return (
+          <SubtitleManagerModal
+            key={`${epSubSlug}:${subtitlesMap[epSubSlug]?.updatedAt || 0}`}
+            movie={modalTarget}
+            currentSubtitle={subtitlesMap[epSubSlug] || null}
+            mediaType="tv"
+            seasonNumber={subModalEpisode.seasonNumber}
+            episodeNumber={subModalEpisode.episodeNumber}
+            subtitleSlug={epSubSlug}
+            onClose={() => setSubModalEpisode(null)}
+            onSubtitleUpdated={(slug, sub) => void handleEpisodeSubtitleModalUpdated(slug, sub)}
+            onNotify={onNotify}
+          />
+        );
+      })()}
     </div>
   );
 }

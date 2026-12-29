@@ -103,6 +103,8 @@ export async function POST(req: NextRequest) {
       const releaseName = typeof body.releaseName === 'string' ? body.releaseName.trim() : 'subtitrare.srt';
       const language = body.language === 'en' ? 'en' : 'ro';
       const translateToRo = body.translateToRo === true;
+      const seasonNumber = Number(body.seasonNumber) > 0 ? Math.trunc(Number(body.seasonNumber)) : undefined;
+      const episodeNumber = Number(body.episodeNumber) > 0 ? Math.trunc(Number(body.episodeNumber)) : undefined;
 
       if (!slug || !downloadRef || !['opensubtitles', 'subdl', 'opensubtitles_public'].includes(provider)) {
         return NextResponse.json({ error: 'Date invalide pentru instalarea subtitrării.' }, { status: 400 });
@@ -112,6 +114,8 @@ export async function POST(req: NextRequest) {
         provider,
         downloadRef,
         releaseName,
+        seasonNumber,
+        episodeNumber,
       });
 
       let finalBuf = buffer;

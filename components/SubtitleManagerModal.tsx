@@ -38,12 +38,23 @@ interface ProviderStatus {
   openSubtitlesPublic: boolean;
 }
 
+export interface SubtitleModalTarget {
+  slug: string;
+  title: string;
+  year?: number;
+  tmdbId?: string;
+}
+
 interface SubtitleManagerModalProps {
-  movie: Movie | null;
+  movie: Movie | SubtitleModalTarget | null;
   currentSubtitle: SubtitlePublicInfo | null;
   onClose: () => void;
   onSubtitleUpdated: (slug: string, subtitle: SubtitlePublicInfo | null) => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
+  mediaType?: 'movie' | 'tv';
+  seasonNumber?: number;
+  episodeNumber?: number;
+  subtitleSlug?: string;
 }
 
 export function readFileAsBase64(file: File): Promise<string> {
@@ -65,6 +76,10 @@ export function SubtitleManagerModal({
   onClose,
   onSubtitleUpdated,
   onNotify,
+  mediaType = 'movie',
+  seasonNumber,
+  episodeNumber,
+  subtitleSlug,
 }: SubtitleManagerModalProps) {
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -124,21 +139,32 @@ export function SubtitleManagerModal({
 
   if (!movie) return null;
 
+  const effectiveSlug = subtitleSlug || movie.slug;
+  const tvExtra =
+    mediaType === 'tv' && seasonNumber && episodeNumber
+      ? { mediaType: 'tv' as const, seasonNumber, episodeNumber }
+      : {};
+  const displayTitle =
+    mediaType === 'tv' && seasonNumber && episodeNumber
+      ? `${movie.title} · S${String(seasonNumber).padStart(2, '0')}E${String(episodeNumber).padStart(2, '0')}`
+      : movie.title;
+
   const handleAutoFetch = async () => {
     setAutoFetching(true);
     setLocalError(null);
     try {
       const data = await callAdminSubtitlesApi({
         action: 'auto_fetch',
-        slug: movie.slug,
+        slug: effectiveSlug,
         title: movie.title,
         year: movie.year || undefined,
         tmdbId: movie.tmdbId || '',
         allowTranslateFallback: true,
+        ...tvExtra,
       });
       if (data.found && data.subtitle) {
         setOffsetInput('0');
-        onSubtitleUpdated(movie.slug, data.subtitle as SubtitlePublicInfo);
+        onSubtitleUpdated(effectiveSlug, data.subtitle as SubtitlePublicInfo);
         onNotify('success', typeof data.message === 'string' ? data.message : 'Subtitrarea a fost atașată automat.');
       } else {
         const msg =
@@ -167,6 +193,7 @@ export function SubtitleManagerModal({
         year: movie.year || undefined,
         tmdbId: movie.tmdbId || '',
         includeEnglish: true,
+        ...tvExtra,
       });
       setCandidates((data.candidates as OnlineCandidate[]) || []);
       if (data.providers) setProviders(data.providers as ProviderStatus);
@@ -185,16 +212,17 @@ export function SubtitleManagerModal({
     try {
       const data = await callAdminSubtitlesApi({
         action: 'install_online',
-        slug: movie.slug,
+        slug: effectiveSlug,
         provider: item.provider,
         downloadRef: item.downloadRef,
         releaseName: item.releaseName,
         language: item.language,
         translateToRo,
+        ...tvExtra,
       });
       const sub = (data.subtitle as SubtitlePublicInfo | null) ?? null;
       setOffsetInput('0');
-      onSubtitleUpdated(movie.slug, sub);
+      onSubtitleUpdated(effectiveSlug, sub);
       onNotify('success', typeof data.message === 'string' ? data.message : 'Subtitrare instalată.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Nu s-a putut instala subtitrarea.';
@@ -221,14 +249,14 @@ export function SubtitleManagerModal({
       const contentBase64 = await readFileAsBase64(file);
       const data = await callAdminSubtitlesApi({
         action: 'upload',
-        slug: movie.slug,
+        slug: effectiveSlug,
         filename: file.name,
         language: manualLang,
         contentBase64,
       });
       const sub = (data.subtitle as SubtitlePublicInfo | null) ?? null;
       setOffsetInput('0');
-      onSubtitleUpdated(movie.slug, sub);
+      onSubtitleUpdated(effectiveSlug, sub);
       onNotify(
         'success',
         typeof data.message === 'string' ? data.message : 'Subtitrarea a fost încărcată.'
@@ -255,11 +283,11 @@ export function SubtitleManagerModal({
     try {
       const data = await callAdminSubtitlesApi({
         action: 'set_offset',
-        slug: movie.slug,
+        slug: effectiveSlug,
         offsetSec: rounded,
       });
       const sub = (data.subtitle as SubtitlePublicInfo | null) ?? null;
-      onSubtitleUpdated(movie.slug, sub);
+      onSubtitleUpdated(effectiveSlug, sub);
       onNotify(
         'success',
         typeof data.message === 'string' ? data.message : 'Decalajul permanent a fost salvat.'
@@ -279,11 +307,11 @@ export function SubtitleManagerModal({
     try {
       await callAdminSubtitlesApi({
         action: 'delete',
-        slug: movie.slug,
+        slug: effectiveSlug,
       });
       setOffsetInput('0');
-      onSubtitleUpdated(movie.slug, null);
-      onNotify('success', `Subtitrarea pentru „${movie.title}” a fost ștearsă.`);
+      onSubtitleUpdated(effectiveSlug, null);
+      onNotify('success', `Subtitrarea pentru „${displayTitle}” a fost ștearsă.`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Nu s-a putut șterge subtitrarea.';
       setLocalError(msg);
@@ -309,7 +337,7 @@ export function SubtitleManagerModal({
               className="font-display text-base font-semibold text-zinc-100 flex items-center gap-2 truncate"
             >
               <Subtitles className="w-4 h-4 text-rose-500 shrink-0" />
-              Subtitrare — {movie.title}
+              Subtitrare — {displayTitle}
             </h3>
             <p className="text-xs text-zinc-500 mt-0.5">
               Caută și atașează automat de pe net (OpenSubtitles / SubDL) sau încarcă manual .srt / .vtt.

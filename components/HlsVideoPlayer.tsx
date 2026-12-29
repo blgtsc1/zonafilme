@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
   AlertCircle,
@@ -172,6 +172,7 @@ export function HlsVideoPlayer({
   const onPlaybackStateChangeRef = useRef(onPlaybackStateChange);
   const onDurationDetectedRef = useRef(onDurationDetected);
   const onProgressUpdateRef = useRef(onProgressUpdate);
+  const initialTimeSecRef = useRef(initialTimeSec);
   const hasReportedPlayRef = useRef(false);
   const hasAppliedInitialSeekRef = useRef(false);
   const lastProgressSavedAtRef = useRef(0);
@@ -201,6 +202,10 @@ export function HlsVideoPlayer({
   }, [onProgressUpdate]);
 
   useEffect(() => {
+    initialTimeSecRef.current = initialTimeSec;
+  }, [initialTimeSec]);
+
+  useEffect(() => {
     hasReportedPlayRef.current = false;
     hasAppliedInitialSeekRef.current = false;
     lastProgressSavedAtRef.current = 0;
@@ -225,7 +230,10 @@ export function HlsVideoPlayer({
   const [loadedSubUrl, setLoadedSubUrl] = useState<string>('');
   const [externalCues, setExternalCues] = useState<VttCue[]>([]);
   const [externalSubtitleEnabled, setExternalSubtitleEnabled] = useState<boolean>(true);
-  const [subtitleOffsetSec, setSubtitleOffsetSec] = useState<number>(0);
+  const [subtitleOffsetState, setSubtitleOffsetState] = useState<{ url: string; sec: number }>({
+    url: '',
+    sec: 0,
+  });
   const [subtitleOsdText, setSubtitleOsdText] = useState<string>('');
   const [activeCueText, setActiveCueText] = useState<string>('');
   const [subtitleSize, setSubtitleSize] = useState<'sm' | 'md' | 'lg' | 'xl'>(() => {
@@ -243,6 +251,13 @@ export function HlsVideoPlayer({
   const osdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const externalSubUrl = externalSubtitle?.url || '';
+  const subtitleOffsetSec =
+    subtitleOffsetState.url === externalSubUrl ? subtitleOffsetState.sec : 0;
+  const externalSubPreferredRef = useRef(Boolean(externalSubUrl && externalSubtitleEnabled));
+
+  useEffect(() => {
+    externalSubPreferredRef.current = Boolean(externalSubUrl && externalSubtitleEnabled);
+  }, [externalSubUrl, externalSubtitleEnabled]);
 
   const showSubtitleOsd = useCallback((text: string) => {
     setSubtitleOsdText(text);
@@ -254,17 +269,20 @@ export function HlsVideoPlayer({
 
   const adjustSubtitleOffset = useCallback(
     (delta: number, reset = false) => {
-      setSubtitleOffsetSec((prev) => {
-        const next = reset ? 0 : Math.max(-600, Math.min(600, Math.round((prev + delta) * 10) / 10));
+      setSubtitleOffsetState((prev) => {
+        const currentSec = prev.url === externalSubUrl ? prev.sec : 0;
+        const next = reset
+          ? 0
+          : Math.max(-600, Math.min(600, Math.round((currentSec + delta) * 10) / 10));
         showSubtitleOsd(
           next === 0
             ? 'Sincronizare subtitrare: 0.0s'
             : `Sincronizare subtitrare: ${next > 0 ? `+${next.toFixed(1)}s` : `${next.toFixed(1)}s`}`
         );
-        return next;
+        return { url: externalSubUrl, sec: next };
       });
     },
-    [showSubtitleOsd]
+    [externalSubUrl, showSubtitleOsd]
   );
 
   const handleSubtitleSizeChange = useCallback((nextSize: 'sm' | 'md' | 'lg' | 'xl') => {
@@ -306,20 +324,37 @@ export function HlsVideoPlayer({
 
   useEffect(() => {
     if (!hasStarted || !isBuffering || errorMessage) {
-      setSlowBuffering(false);
       return;
     }
+    const resetTimer = window.setTimeout(() => {
+      setSlowBuffering(false);
+    }, 0);
     const timer = window.setTimeout(() => {
       setSlowBuffering(true);
     }, 8000);
     return () => {
+      window.clearTimeout(resetTimer);
       window.clearTimeout(timer);
     };
   }, [hasStarted, isBuffering, errorMessage]);
+  const showSlowBuffering = slowBuffering && hasStarted && isBuffering && !errorMessage;
   const [errorHint, setErrorHint] = useState<string | null>(null);
   // Locked-CORS hosts (stf*.vip, filmm.link) start via /api/hls-proxy; open-CORS CDN
   // hosts (edge.rrfzaqyu.com etc.) play directly first to avoid datacenter HTTP 403.
-  const [useProxy, setUseProxy] = useState(() => shouldStartWithProxy(src, sourceType));
+  const sourceKey = `${src}|${sourceType}`;
+  const [proxyOverride, setProxyOverride] = useState<{ key: string; value: boolean } | null>(null);
+  const useProxy =
+    proxyOverride?.key === sourceKey ? proxyOverride.value : shouldStartWithProxy(src, sourceType);
+  const setUseProxy = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setProxyOverride((prev) => {
+        const cur = prev?.key === sourceKey ? prev.value : shouldStartWithProxy(src, sourceType);
+        const val = typeof next === 'function' ? next(cur) : next;
+        return { key: sourceKey, value: val };
+      });
+    },
+    [sourceKey, src, sourceType]
+  );
   const triedProxyRef = useRef(false);
   const triedDirectRef = useRef(false);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -327,7 +362,6 @@ export function HlsVideoPlayer({
   useEffect(() => {
     triedProxyRef.current = false;
     triedDirectRef.current = false;
-    setUseProxy(shouldStartWithProxy(src, sourceType));
   }, [src, sourceType]);
 
   const effectiveSrc = useProxy
@@ -497,6 +531,36 @@ export function HlsVideoPlayer({
             label: track.name || track.lang || `Subtitrare ${idx + 1}`,
           }));
           setSubtitles(tracks);
+
+          // Prevent embedded HLS subtitles (e.g. default English track) from overlapping
+          // with our external Romanian subtitle overlay. If no external subtitle is set,
+          // automatically select a Romanian embedded track if available; otherwise keep off.
+          if (externalSubPreferredRef.current) {
+            if (hls) hls.subtitleTrack = -1;
+            setActiveSubtitle(-1);
+            for (let i = 0; i < video.textTracks.length; i += 1) {
+              video.textTracks[i].mode = 'disabled';
+            }
+          } else {
+            const roIdx = data.subtitleTracks.findIndex((track) => {
+              const lang = (track.lang || '').toLowerCase();
+              const name = (track.name || '').toLowerCase();
+              return (
+                lang === 'ro' ||
+                lang === 'rum' ||
+                lang === 'ron' ||
+                name.includes('român') ||
+                name.includes('roman')
+              );
+            });
+            if (hls) hls.subtitleTrack = roIdx;
+            setActiveSubtitle(roIdx);
+            if (roIdx === -1) {
+              for (let i = 0; i < video.textTracks.length; i += 1) {
+                video.textTracks[i].mode = 'disabled';
+              }
+            }
+          }
         });
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -595,7 +659,7 @@ export function HlsVideoPlayer({
       video.load();
       isResettingRef.current = false;
     };
-  }, [src, effectiveSrc, sourceType, useProxy, reloadNonce]);
+  }, [src, effectiveSrc, sourceType, useProxy, setUseProxy, reloadNonce]);
 
   useEffect(() => {
     controlsVisibleRef.current = showControls || !isPlaying;
@@ -681,18 +745,19 @@ export function HlsVideoPlayer({
       const dur = Number.isFinite(video.duration) ? video.duration : 0;
       setDuration(dur);
       if (dur > 0) onDurationDetectedRef.current?.(dur);
+      const initialSeek = initialTimeSecRef.current;
       if (
         !hasAppliedInitialSeekRef.current &&
-        initialTimeSec >= 15 &&
+        initialSeek >= 15 &&
         dur > 60 &&
-        initialTimeSec < dur * 0.95
+        initialSeek < dur * 0.95
       ) {
         hasAppliedInitialSeekRef.current = true;
         try {
-          video.currentTime = initialTimeSec;
-          lastTimeUpdateRef.current = initialTimeSec;
-          setCurrentTime(initialTimeSec);
-          setResumeBannerSec(initialTimeSec);
+          video.currentTime = initialSeek;
+          lastTimeUpdateRef.current = initialSeek;
+          setCurrentTime(initialSeek);
+          setResumeBannerSec(initialSeek);
         } catch {
           // ignore seek error before buffer ready
         }
@@ -907,9 +972,28 @@ export function HlsVideoPlayer({
     setOpenMenu('none');
   };
 
-  const activeExternalCues = externalSubUrl && loadedSubUrl === externalSubUrl ? externalCues : [];
+  const activeExternalCues = useMemo(
+    () => (externalSubUrl && loadedSubUrl === externalSubUrl ? externalCues : []),
+    [externalSubUrl, loadedSubUrl, externalCues]
+  );
   const hasExternalSubtitle = Boolean(externalSubtitle && activeExternalCues.length > 0);
   const isExternalSubActive = hasExternalSubtitle && externalSubtitleEnabled && activeSubtitle === -1;
+
+  // Whenever our external subtitle overlay is active, ensure embedded HLS / native textTracks stay hidden
+  useEffect(() => {
+    if (!isExternalSubActive) return;
+    if (hlsRef.current && hlsRef.current.subtitleTrack !== -1) {
+      hlsRef.current.subtitleTrack = -1;
+    }
+    const video = videoRef.current;
+    if (video) {
+      for (let i = 0; i < video.textTracks.length; i += 1) {
+        if (video.textTracks[i].mode !== 'disabled') {
+          video.textTracks[i].mode = 'disabled';
+        }
+      }
+    }
+  }, [isExternalSubActive, subtitles.length]);
 
   // High-precision 60fps subtitle clock without React re-render spam:
   // checks video.currentTime every frame via O(log n) lookup and ONLY triggers a React state
@@ -1164,7 +1248,7 @@ export function HlsVideoPlayer({
           <div className="w-12 h-12 rounded-full bg-black/65 flex items-center justify-center">
             <Loader2 className="w-6 h-6 text-rose-500 animate-spin" />
           </div>
-          {slowBuffering && (
+          {showSlowBuffering && (
             <span className="mt-2.5 rounded-full bg-black/75 border border-white/10 px-3 py-1 text-[11px] font-medium text-zinc-200 shadow-lg text-center">
               Conexiune lentă (1080p) — se încarcă bufferul…
             </span>
