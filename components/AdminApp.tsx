@@ -36,6 +36,7 @@ import {
 } from '@/lib/movieService';
 import type { Movie, MovieFormData } from '@/lib/movieTypes';
 import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
+import { enrichSingleMovieFromTmdb } from '@/lib/tmdbEnrichClient';
 import { applyTheme, type SiteTheme } from '@/lib/userLibrary';
 import { AccessDeniedScreen } from './AccessDeniedScreen';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
@@ -108,6 +109,7 @@ function AdminAppInner() {
   const [saving, setSaving] = useState(false);
   const [formServerError, setFormServerError] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [enrichingId, setEnrichingId] = useState<string | null>(null);
   const [movieToDelete, setMovieToDelete] = useState<Movie | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -726,6 +728,21 @@ function AdminAppInner() {
     }
   };
 
+  const handleEnrichSingleMovie = async (movie: Movie) => {
+    if (!user) return;
+    setEnrichingId(movie.id);
+    try {
+      const token = await user.getIdToken();
+      const result = await enrichSingleMovieFromTmdb(movie, token);
+      showToast('success', `Actualizat „${movie.title}”: ${result.detail}`);
+      await loadMovies();
+    } catch (err) {
+      showToast('error', extractFriendlyError(err, `Nu s-au putut prelua date din TMDB pentru „${movie.title}”.`));
+    } finally {
+      setEnrichingId(null);
+    }
+  };
+
   const handleToggleStatus = async (movie: Movie) => {
     const nextStatus = movie.status === 'publicat' ? 'ciorna' : 'publicat';
     setTogglingId(movie.id);
@@ -1210,8 +1227,10 @@ function AdminAppInner() {
               subtitlesMap={subtitlesMap}
               loading={moviesLoading}
               togglingId={togglingId}
+              enrichingId={enrichingId}
               onRefresh={loadMovies}
               onOpenTmdbEnricher={() => setShowTmdbEnricher(true)}
+              onEnrichSingleMovie={handleEnrichSingleMovie}
               onManageSubtitle={setSubtitleMovie}
               onAddNew={openCreateForm}
               onEdit={openEditForm}

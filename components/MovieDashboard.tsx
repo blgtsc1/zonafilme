@@ -29,8 +29,10 @@ interface MovieDashboardProps {
   subtitlesMap: Record<string, SubtitlePublicInfo>;
   loading: boolean;
   togglingId: string | null;
+  enrichingId: string | null;
   onRefresh: () => void;
   onOpenTmdbEnricher: () => void;
+  onEnrichSingleMovie: (movie: Movie) => void;
   onManageSubtitle: (movie: Movie) => void;
   onAddNew: () => void;
   onEdit: (movie: Movie) => void;
@@ -43,8 +45,10 @@ export function MovieDashboard({
   subtitlesMap,
   loading,
   togglingId,
+  enrichingId,
   onRefresh,
   onOpenTmdbEnricher,
+  onEnrichSingleMovie,
   onManageSubtitle,
   onAddNew,
   onEdit,
@@ -258,13 +262,14 @@ export function MovieDashboard({
                     Durată / Rating
                   </th>
                   <th className="py-3 px-3 w-32">Status</th>
-                  <th className="py-3 pl-3 pr-5 text-right w-80">Acțiuni</th>
+                  <th className="py-3 pl-3 pr-4 text-right w-auto">Acțiuni</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06] text-sm">
                 {filteredMovies.map((movie) => {
                   const isPublished = movie.status === 'publicat';
                   const isToggling = togglingId === movie.id;
+                  const isEnriching = enrichingId === movie.id;
                   const subInfo = subtitlesMap[movie.slug.toLowerCase()] || null;
 
                   return (
@@ -272,11 +277,11 @@ export function MovieDashboard({
                       key={movie.id}
                       className="hover:bg-white/[0.02] transition-colors"
                     >
-                      <td className="py-3.5 pl-5 pr-3">
+                      <td className="py-3.5 pl-4 pr-2">
                         <div className="flex items-center gap-3.5 min-w-[200px]">
                           <PosterThumbnail src={movie.posterUrl} alt={movie.title} size="sm" />
                           <div className="min-w-0">
-                            <p className="font-medium text-zinc-100 truncate max-w-[280px] sm:max-w-[360px]">
+                            <p className="font-medium text-zinc-100 truncate max-w-[220px] xl:max-w-[300px]">
                               {movie.title}
                             </p>
                             <div className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-500 truncate max-w-[280px] sm:max-w-[360px]">
@@ -342,13 +347,29 @@ export function MovieDashboard({
                         </div>
                       </td>
 
-                      <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
+                      <td className="py-3.5 pl-2 pr-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            disabled={isEnriching || Boolean(enrichingId && enrichingId !== movie.id)}
+                            onClick={() => onEnrichSingleMovie(movie)}
+                            title="Preia automat an, notă IMDb, durată, descriere RO, poster și backdrop din TMDB pentru acest film"
+                            aria-label={`Preia date TMDB pentru ${movie.title}`}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                          >
+                            {isEnriching ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="w-3.5 h-3.5" />
+                            )}
+                            TMDB
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => onManageSubtitle(movie)}
-                            title="Încarcă manual sau șterge subtitrarea (.srt / .vtt)"
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            title="Caută automat online sau încarcă subtitrarea (.srt / .vtt)"
+                            className={`inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                               subInfo
                                 ? 'text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/25'
                                 : 'text-zinc-200 bg-[#171A21] hover:bg-[#20242E] border-white/[0.08]'
@@ -361,7 +382,7 @@ export function MovieDashboard({
                           <button
                             type="button"
                             onClick={() => onEdit(movie)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-200 bg-[#171A21] hover:bg-[#20242E] border border-white/[0.08] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium text-zinc-200 bg-[#171A21] hover:bg-[#20242E] border border-white/[0.08] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                             Editează
@@ -371,7 +392,7 @@ export function MovieDashboard({
                             type="button"
                             onClick={() => onToggleStatus(movie)}
                             disabled={isToggling}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-300 bg-[#171A21] hover:bg-[#20242E] border border-white/[0.08] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium text-zinc-300 bg-[#171A21] hover:bg-[#20242E] border border-white/[0.08] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                           >
                             {isToggling ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -387,7 +408,7 @@ export function MovieDashboard({
                             type="button"
                             onClick={() => onRequestDelete(movie)}
                             aria-label={`Șterge ${movie.title}`}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-rose-400 bg-[#171A21] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/30 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium text-rose-400 bg-[#171A21] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/30 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span className="hidden sm:inline">Șterge</span>

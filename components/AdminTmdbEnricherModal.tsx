@@ -3,8 +3,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, Sparkles, Square, X, AlertTriangle } from 'lucide-react';
 import { auth } from '@/lib/firebase';
-import { updateMovie } from '@/lib/movieService';
-import { generateSlug, type Movie, type MovieFormData } from '@/lib/movieTypes';
+import type { Movie } from '@/lib/movieTypes';
+import { enrichSingleMovieFromTmdb, isLikelyEnglishText } from '@/lib/tmdbEnrichClient';
 
 interface AdminTmdbEnricherModalProps {
   movies: Movie[];
@@ -13,38 +13,11 @@ interface AdminTmdbEnricherModalProps {
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
-interface TmdbPayload {
-  tmdbId: string;
-  title: string;
-  year: number;
-  genres: string[];
-  duration: number;
-  description: string;
-  cast: string;
-  posterUrl: string;
-  backdropUrl?: string;
-  trailerUrl: string;
-  rating: number;
-}
-
 interface LogEntry {
   slug: string;
   title: string;
   status: 'updated' | 'skipped' | 'error';
   detail: string;
-}
-
-const EN_WORDS_RE =
-  /\b(the|and|with|his|her|their|from|into|when|who|that|where|story|after|must|life|world|young|while|against|finds|becomes)\b/gi;
-const RO_MARKERS_RE =
-  /[ăâîșțĂÂÎȘȚ]|\b(este|sunt|care|pentru|după|într-o|într-un|când|încearcă|lumea|viața|povestea|unei|unui)\b/gi;
-
-function isLikelyEnglishText(text?: string): boolean {
-  const clean = (text || '').trim();
-  if (!clean) return false;
-  const enHits = (clean.match(EN_WORDS_RE) || []).length;
-  const roHits = (clean.match(RO_MARKERS_RE) || []).length;
-  return enHits >= 3 && roHits === 0;
 }
 
 function needsEnrichment(m: Movie): boolean {
@@ -97,106 +70,18 @@ export function AdminTmdbEnricherModal({
         const movie = candidates[i];
 
         try {
-          const qs = movie.tmdbId
-            ? `input=${encodeURIComponent(movie.tmdbId)}`
-            : `query=${encodeURIComponent(movie.title)}&year=${encodeURIComponent(String(movie.year || ''))}`;
-
-          let res: Response | null = null;
-          for (let attempt = 0; attempt < 3; attempt++) {
-            res = await fetch(`/api/tmdb?${qs}`, {
-              headers: { Authorization: `Bearer ${token}` },
-              cache: 'no-store',
-            });
-            if (res.status !== 429 || stopRef.current || attempt === 2) {
-              break;
-            }
-            const raRaw = Number(res.headers.get('retry-after') || '3');
-            const waitSec = Number.isFinite(raRaw) ? Math.min(10, Math.max(2, raRaw)) : 3;
-            await new Promise((r) => setTimeout(r, waitSec * 1000));
-          }
-          if (!res) continue;
-
-          if (!res.ok) {
-            const errData = (await res.json().catch(() => null)) as { error?: string } | null;
-            setLogs((prev) => [
-              {
-                slug: movie.slug,
-                title: movie.title,
-                status: 'skipped',
-                detail: errData?.error || `Negăsit pe TMDB (HTTP ${res.status})`,
-              },
-              ...prev,
-            ]);
-          } else {
-            const tmdb = (await res.json()) as TmdbPayload;
-            const nextYear =
-              tmdb.year >= 1888 && tmdb.year <= 2100 ? tmdb.year : movie.year || new Date().getFullYear();
-            const nextGenres =
-              Array.isArray(tmdb.genres) && tmdb.genres.length > 0
-                ? tmdb.genres.slice(0, 10)
-                : movie.genres.slice(0, 10);
-            const nextPoster =
-              tmdb.posterUrl && /^https?:\/\//i.test(tmdb.posterUrl)
-                ? tmdb.posterUrl
-                : movie.posterUrl;
-            const nextSlug =
-              movie.slug && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(movie.slug)
-                ? movie.slug
-                : generateSlug(movie.title);
-
-            // Strictly valid Firestore fields matching firestore.rules
-            const formData: MovieFormData = {
-              title: (movie.title || tmdb.title).slice(0, 200),
-              slug: nextSlug,
-              year: String(nextYear),
-              genres: nextGenres,
-              duration: String(
-                tmdb.duration > 0 ? Math.min(tmdb.duration, 1000) : Math.max(0, movie.duration || 0)
-              ),
-              description: (!movie.description ||
-                movie.description.length <= 30 ||
-                isLikelyEnglishText(movie.description)
-                ? tmdb.description || movie.description || ''
-                : movie.description
-              ).slice(0, 5000),
-              cast: (tmdb.cast || movie.cast || '').slice(0, 1000),
-              posterUrl: nextPoster.slice(0, 1000),
-              trailerUrl: (movie.trailerUrl || tmdb.trailerUrl || '').slice(0, 1000),
-              watchUrl: (movie.watchUrl || '').slice(0, 1000),
-              rating: String(tmdb.rating > 0 ? tmdb.rating : movie.rating || 0),
-              status: movie.status,
-              tmdbId: /^\d+$/.test(String(tmdb.tmdbId || '')) ? String(tmdb.tmdbId) : movie.tmdbId || '',
-            };
-
-            await updateMovie(movie.id, formData);
-
-            // Save 16:9 backdropUrl in server extras store + invalidate cache
-            if (tmdb.backdropUrl) {
-              await fetch('/api/admin/movie-extras', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${token}`,
-                },
-                body: JSON.stringify({
-                  slug: nextSlug,
-                  backdropUrl: tmdb.backdropUrl,
-                }),
-              }).catch(() => undefined);
-            }
-
-            updated += 1;
-            setUpdatedCount(updated);
-            setLogs((prev) => [
-              {
-                slug: movie.slug,
-                title: movie.title,
-                status: 'updated',
-                detail: `TMDB #${tmdb.tmdbId} · ${nextYear} · ★ ${tmdb.rating || 0}${tmdb.backdropUrl ? ' · Backdrop OK' : ''}`,
-              },
-              ...prev,
-            ]);
-          }
+          const result = await enrichSingleMovieFromTmdb(movie, token, () => stopRef.current);
+          updated += 1;
+          setUpdatedCount(updated);
+          setLogs((prev) => [
+            {
+              slug: movie.slug,
+              title: movie.title,
+              status: 'updated',
+              detail: result.detail,
+            },
+            ...prev,
+          ]);
         } catch (err) {
           setLogs((prev) => [
             {
