@@ -9,7 +9,7 @@ export interface SubtitleRecord {
   fileName: string;
   label: string;
   language: string;
-  source: 'manual';
+  source: 'manual' | 'auto';
   releaseName: string;
   offsetSec?: number;
   updatedAt: number;
@@ -114,7 +114,7 @@ export function toPublicInfo(rec: SubtitleRecord): SubtitlePublicInfo {
     url: `/api/subtitles/file/${encodeURIComponent(rec.fileName)}?v=${rec.updatedAt}`,
     label: rec.label,
     language: rec.language,
-    source: 'manual',
+    source: rec.source === 'auto' ? 'auto' : 'manual',
     releaseName: rec.releaseName,
     offsetSec,
     updatedAt: rec.updatedAt,
@@ -379,6 +379,7 @@ export function saveManualSubtitle(params: {
   filename?: string;
   language?: string;
   label?: string;
+  source?: 'manual' | 'auto';
 }): SubtitleRecord {
   const rt = getRuntime();
   const cleanSlug = sanitizeSlugKey(params.slug);
@@ -413,7 +414,7 @@ export function saveManualSubtitle(params: {
     fileName,
     label,
     language: lang,
-    source: 'manual',
+    source: params.source === 'auto' ? 'auto' : 'manual',
     releaseName,
     offsetSec: 0,
     updatedAt: now,

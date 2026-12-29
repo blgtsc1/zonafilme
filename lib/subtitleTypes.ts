@@ -3,7 +3,7 @@ export interface SubtitlePublicInfo {
   url: string;
   label: string;
   language: string;
-  source: 'manual';
+  source: 'manual' | 'auto';
   releaseName: string;
   offsetSec: number;
   updatedAt: number;

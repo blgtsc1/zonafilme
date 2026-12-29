@@ -30,6 +30,7 @@ import { PosterThumbnail } from './PosterThumbnail';
 
 export interface MovieSubmitSubtitleOptions {
   manualSubtitleFile: File | null;
+  autoFetchSubtitle: boolean;
 }
 
 interface MovieFormProps {
@@ -62,6 +63,7 @@ export function MovieForm({
   );
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [manualSubtitleFile, setManualSubtitleFile] = useState<File | null>(null);
+  const [autoFetchSubtitle, setAutoFetchSubtitle] = useState<boolean>(!isEditing && !currentSubtitle);
   const [newCategoryInput, setNewCategoryInput] = useState('');
   const [addingCategory, setAddingCategory] = useState(false);
 
@@ -144,6 +146,7 @@ export function MovieForm({
       },
       {
         manualSubtitleFile,
+        autoFetchSubtitle,
       }
     );
   };
@@ -537,6 +540,25 @@ export function MovieForm({
                 >
                   Activă: {currentSubtitle.releaseName}
                 </p>
+              )}
+
+              {!manualSubtitleFile && (
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg bg-[#171A21]/80 border border-white/[0.08] cursor-pointer hover:border-rose-500/40 transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={autoFetchSubtitle}
+                    onChange={(e) => setAutoFetchSubtitle(e.target.checked)}
+                    className="mt-0.5 accent-rose-500 shrink-0"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold text-zinc-200 leading-tight">
+                      Caută și atașează automat subtitrare RO de pe net
+                    </span>
+                    <span className="block text-[10px] text-zinc-500 leading-tight mt-0.5">
+                      Caută în OpenSubtitles & SubDL după TMDB/IMDb; dacă nu există RO, traduce automat din EN.
+                    </span>
+                  </span>
+                </label>
               )}
 
               {manualSubtitleFile ? (

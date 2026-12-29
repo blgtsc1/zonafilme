@@ -1,12 +1,17 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
+  Download,
   FileText,
+  Globe,
+  Languages,
   Loader2,
   Save,
+  Search,
+  Sparkles,
   Subtitles,
   Trash2,
   Upload,
@@ -15,6 +20,23 @@ import {
 import { auth } from '@/lib/firebase';
 import type { Movie } from '@/lib/movieTypes';
 import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
+
+interface OnlineCandidate {
+  id: string;
+  provider: 'opensubtitles' | 'subdl' | 'opensubtitles_public';
+  providerLabel: string;
+  language: 'ro' | 'en';
+  releaseName: string;
+  downloadRef: string;
+  score: number;
+  hearingImpaired?: boolean;
+}
+
+interface ProviderStatus {
+  openSubtitlesApi: boolean;
+  subdlApi: boolean;
+  openSubtitlesPublic: boolean;
+}
 
 interface SubtitleManagerModalProps {
   movie: Movie | null;
@@ -47,6 +69,12 @@ export function SubtitleManagerModal({
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [savingOffset, setSavingOffset] = useState(false);
+  const [autoFetching, setAutoFetching] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+  const [candidates, setCandidates] = useState<OnlineCandidate[] | null>(null);
+  const [providers, setProviders] = useState<ProviderStatus | null>(null);
+  const [resolvedImdb, setResolvedImdb] = useState<string>('');
   const [offsetInput, setOffsetInput] = useState<string>(
     currentSubtitle ? String(currentSubtitle.offsetSec ?? 0) : '0'
   );
@@ -71,7 +99,111 @@ export function SubtitleManagerModal({
     return data;
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const loadProviders = async () => {
+      try {
+        const user = auth.currentUser;
+        const token = user ? await user.getIdToken() : null;
+        const res = await fetch('/api/admin/subtitles', {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { providers?: ProviderStatus };
+        if (active && data.providers) setProviders(data.providers);
+      } catch {
+        // non-fatal
+      }
+    };
+    void loadProviders();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   if (!movie) return null;
+
+  const handleAutoFetch = async () => {
+    setAutoFetching(true);
+    setLocalError(null);
+    try {
+      const data = await callAdminSubtitlesApi({
+        action: 'auto_fetch',
+        slug: movie.slug,
+        title: movie.title,
+        year: movie.year || undefined,
+        tmdbId: movie.tmdbId || '',
+        allowTranslateFallback: true,
+      });
+      if (data.found && data.subtitle) {
+        setOffsetInput('0');
+        onSubtitleUpdated(movie.slug, data.subtitle as SubtitlePublicInfo);
+        onNotify('success', typeof data.message === 'string' ? data.message : 'Subtitrarea a fost atașată automat.');
+      } else {
+        const msg =
+          typeof data.message === 'string'
+            ? data.message
+            : 'Nu s-a găsit o subtitrare validă online momentan.';
+        setLocalError(msg);
+        onNotify('error', msg);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Eroare la descărcarea automată.';
+      setLocalError(msg);
+      onNotify('error', msg);
+    } finally {
+      setAutoFetching(false);
+    }
+  };
+
+  const handleSearchOnline = async () => {
+    setSearching(true);
+    setLocalError(null);
+    try {
+      const data = await callAdminSubtitlesApi({
+        action: 'search_online',
+        title: movie.title,
+        year: movie.year || undefined,
+        tmdbId: movie.tmdbId || '',
+        includeEnglish: true,
+      });
+      setCandidates((data.candidates as OnlineCandidate[]) || []);
+      if (data.providers) setProviders(data.providers as ProviderStatus);
+      if (typeof data.imdbId === 'string') setResolvedImdb(data.imdbId);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Eroare la căutarea online.';
+      setLocalError(msg);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleInstallCandidate = async (item: OnlineCandidate, translateToRo = false) => {
+    setInstallingId(`${item.id}-${translateToRo ? 'tr' : 'raw'}`);
+    setLocalError(null);
+    try {
+      const data = await callAdminSubtitlesApi({
+        action: 'install_online',
+        slug: movie.slug,
+        provider: item.provider,
+        downloadRef: item.downloadRef,
+        releaseName: item.releaseName,
+        language: item.language,
+        translateToRo,
+      });
+      const sub = (data.subtitle as SubtitlePublicInfo | null) ?? null;
+      setOffsetInput('0');
+      onSubtitleUpdated(movie.slug, sub);
+      onNotify('success', typeof data.message === 'string' ? data.message : 'Subtitrare instalată.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Nu s-a putut instala subtitrarea.';
+      setLocalError(msg);
+      onNotify('error', msg);
+    } finally {
+      setInstallingId(null);
+    }
+  };
 
   const handleManualFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -168,7 +300,7 @@ export function SubtitleManagerModal({
       aria-labelledby="subtitle-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
     >
-      <div className="w-full max-w-xl max-h-[90vh] flex flex-col bg-[#111318] border border-white/[0.1] rounded-2xl shadow-2xl overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-[#111318] border border-white/[0.1] rounded-2xl shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-4">
           <div className="min-w-0">
@@ -180,7 +312,7 @@ export function SubtitleManagerModal({
               Subtitrare — {movie.title}
             </h3>
             <p className="text-xs text-zinc-500 mt-0.5">
-              Încarcă manual un fișier .srt sau .vtt pentru acest film.
+              Caută și atașează automat de pe net (OpenSubtitles / SubDL) sau încarcă manual .srt / .vtt.
             </p>
           </div>
           <button
@@ -201,94 +333,210 @@ export function SubtitleManagerModal({
             </div>
           )}
 
-          {/* Manual Upload */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <h4 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-                <Upload className="w-4 h-4 text-rose-400" />
-                {currentSubtitle ? 'Înlocuiește subtitrarea (.srt / .vtt)' : 'Încarcă subtitrare (.srt / .vtt)'}
+          {/* Auto Online Search Section */}
+          <div className="rounded-xl bg-[#171A21]/90 border border-white/[0.08] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                <Globe className="w-4 h-4 text-emerald-400" />
+                Căutare automată online
               </h4>
-
-              <div className="inline-flex p-0.5 bg-[#171A21] border border-white/[0.08] rounded-lg text-xs">
-                <button
-                  type="button"
-                  onClick={() => setManualLang('ro')}
-                  className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                    manualLang === 'ro'
-                      ? 'bg-emerald-500/20 text-emerald-300 font-medium'
-                      : 'text-zinc-400 hover:text-zinc-200'
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                  OS Public: Activ
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full border ${
+                    providers?.openSubtitlesApi
+                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                      : 'bg-white/[0.04] border-white/[0.08] text-zinc-500'
                   }`}
                 >
-                  Română
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setManualLang('en')}
-                  className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                    manualLang === 'en'
-                      ? 'bg-sky-500/20 text-sky-300 font-medium'
-                      : 'text-zinc-400 hover:text-zinc-200'
+                  OS API: {providers?.openSubtitlesApi ? 'Activ' : 'Fără cheie'}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full border ${
+                    providers?.subdlApi
+                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                      : 'bg-white/[0.04] border-white/[0.08] text-zinc-500'
                   }`}
                 >
-                  Engleză
-                </button>
+                  SubDL: {providers?.subdlApi ? 'Activ' : 'Fără cheie'}
+                </span>
               </div>
             </div>
 
-            <label className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.15] hover:border-rose-500/50 bg-[#171A21]/70 hover:bg-[#171A21] px-4 py-7 text-center transition-colors cursor-pointer">
-              {uploading ? (
-                <>
-                  <Loader2 className="w-6 h-6 animate-spin text-rose-400" />
-                  <span className="text-xs text-zinc-300">Se convertește și se salvează...</span>
-                </>
-              ) : (
-                <>
-                  <Upload className="w-6 h-6 text-rose-400" />
-                  <span className="text-sm font-medium text-zinc-100">
-                    Click pentru a alege fișierul .srt sau .vtt
-                  </span>
-                  <span className="text-[11px] text-zinc-500">
-                    Conversie automată UTF-8 / Windows-1250 cu diacritice românești (max 4 MB)
-                  </span>
-                </>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={autoFetching || searching || Boolean(installingId)}
+                onClick={() => void handleAutoFetch()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#e50914] hover:bg-[#f40612] text-white text-xs font-bold cursor-pointer disabled:opacity-60 transition-colors"
+              >
+                {autoFetching ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                Auto-atașează subtitrare RO
+              </button>
+
+              <button
+                type="button"
+                disabled={searching || autoFetching || Boolean(installingId)}
+                onClick={() => void handleSearchOnline()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#111318] hover:bg-white/[0.08] border border-white/[0.12] text-zinc-100 text-xs font-semibold cursor-pointer disabled:opacity-60 transition-colors"
+              >
+                {searching ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Search className="w-3.5 h-3.5 text-amber-400" />
+                )}
+                Caută variante online
+              </button>
+
+              {resolvedImdb && (
+                <span className="text-[11px] font-mono text-zinc-500 ml-auto">
+                  IMDb: {resolvedImdb}
+                </span>
               )}
+            </div>
+
+            {candidates !== null && (
+              candidates.length === 0 ? (
+                <p className="text-xs text-zinc-400 pt-1">
+                  Nu au fost găsite subtitrări online pentru acest titlu. Poți încărca manual un fișier .srt/.vtt mai jos.
+                </p>
+              ) : (
+                <div className="max-h-60 overflow-y-auto divide-y divide-white/[0.06] rounded-lg border border-white/[0.08] bg-[#111318]">
+                  {candidates.map((item) => {
+                    const isRawBusy = installingId === `${item.id}-raw`;
+                    const isTrBusy = installingId === `${item.id}-tr`;
+                    return (
+                      <div
+                        key={item.id}
+                        className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                item.language === 'ro'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-sky-500/20 text-sky-300'
+                              }`}
+                            >
+                              {item.language}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] text-zinc-400">
+                              {item.providerLabel}
+                            </span>
+                            {item.hearingImpaired && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-[10px] text-amber-300">
+                                HI
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-zinc-200 font-mono text-[11px] truncate" title={item.releaseName}>
+                            {item.releaseName}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {item.language === 'en' && (
+                            <button
+                              type="button"
+                              disabled={Boolean(installingId)}
+                              onClick={() => void handleInstallCandidate(item, true)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              {isTrBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Languages className="w-3 h-3" />
+                              )}
+                              Traduce RO
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={Boolean(installingId)}
+                            onClick={() => void handleInstallCandidate(item, false)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {isRawBusy ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Download className="w-3 h-3" />
+                            )}
+                            Instalează
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            )}
+          </div>
+
+          {/* Manual Upload */}
+          <div className="space-y-3 border-t border-white/[0.08] pt-4">
+            <div className="flex items-center justify-between gap-3">
+              <h4 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
+                <Upload className="w-4 h-4 text-rose-400" />
+                {currentSubtitle ? 'Încarcă manual altă subtitrare (.srt / .vtt)' : 'Încarcă manual (.srt / .vtt)'}
+              </h4>
+              <select
+                value={manualLang}
+                onChange={(e) => setManualLang(e.target.value as 'ro' | 'en')}
+                className="h-8 px-2.5 rounded-lg bg-[#171A21] border border-white/[0.1] text-xs text-zinc-200"
+              >
+                <option value="ro">Română (RO)</option>
+                <option value="en">Engleză (EN)</option>
+              </select>
+            </div>
+
+            <label
+              className={`flex flex-col items-center justify-center gap-2 py-5 px-4 rounded-xl border border-dashed border-white/[0.15] bg-[#171A21]/60 hover:border-rose-500/50 transition-colors cursor-pointer ${
+                uploading ? 'opacity-60 pointer-events-none' : ''
+              }`}
+            >
+              {uploading ? (
+                <Loader2 className="w-5 h-5 text-rose-400 animate-spin" />
+              ) : (
+                <Upload className="w-5 h-5 text-zinc-400" />
+              )}
+              <span className="text-xs font-medium text-zinc-200">
+                {uploading ? 'Se încarcă și se convertește...' : 'Click pentru a alege un fișier .srt sau .vtt'}
+              </span>
               <input
                 type="file"
                 accept=".srt,.vtt,text/vtt,application/x-subrip,text/plain"
-                disabled={uploading}
                 onChange={handleManualFileChange}
                 className="sr-only"
               />
             </label>
           </div>
 
-          {/* Active Subtitle & Sync Card */}
+          {/* Current active subtitle & permanent offset */}
           {currentSubtitle && (
-            <div className="rounded-xl bg-[#171A21] border border-white/[0.08] p-4 space-y-4">
+            <div className="rounded-xl bg-[#171A21] border border-emerald-500/25 p-4 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
-                      <CheckCircle2 className="w-3 h-3" />
-                      {currentSubtitle.label}
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-sm font-semibold text-zinc-100">
+                      Subtitrare activă: {currentSubtitle.label}
                     </span>
-                    {currentSubtitle.offsetSec !== 0 && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono text-[11px]">
-                        <Clock className="w-3 h-3" />
-                        Decalaj:{' '}
-                        {currentSubtitle.offsetSec > 0
-                          ? `+${currentSubtitle.offsetSec}s`
-                          : `${currentSubtitle.offsetSec}s`}
-                      </span>
-                    )}
+                    <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] text-zinc-400 uppercase">
+                      {currentSubtitle.source === 'auto' ? 'Auto' : 'Manual'}
+                    </span>
                   </div>
-                  <p
-                    className="text-xs font-mono text-zinc-300 truncate"
-                    title={currentSubtitle.releaseName}
-                  >
+                  <p className="text-xs font-mono text-zinc-400 truncate" title={currentSubtitle.releaseName}>
                     {currentSubtitle.releaseName}
                   </p>
                 </div>
+
                 <div className="flex items-center gap-2 shrink-0">
                   <a
                     href={currentSubtitle.url}

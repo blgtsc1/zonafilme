@@ -677,6 +677,40 @@ function AdminAppInner() {
         } catch {
           // Movie already saved cleanly; subtitle can be uploaded from Catalog anytime
         }
+      } else if (data.slug && subtitleOptions.autoFetchSubtitle) {
+        try {
+          const token = await user.getIdToken();
+          const autoRes = await fetch('/api/admin/subtitles', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              action: 'auto_fetch',
+              slug: data.slug,
+              title: data.title.trim(),
+              year: Number(data.year) || undefined,
+              tmdbId: data.tmdbId.trim(),
+              allowTranslateFallback: true,
+            }),
+          });
+          if (autoRes.ok) {
+            const autoData = (await autoRes.json()) as {
+              found?: boolean;
+              subtitle?: SubtitlePublicInfo | null;
+              providerLabel?: string;
+            };
+            if (autoData.found && autoData.subtitle) {
+              handleSubtitleUpdated(data.slug, autoData.subtitle);
+              successMsg += ` Subtitrare RO atașată automat (${autoData.providerLabel || 'online'})!`;
+            } else {
+              successMsg += ' (Nu s-a găsit subtitrare online momentan — o poți încărca din Catalog.)';
+            }
+          }
+        } catch {
+          // Movie already saved cleanly; subtitle can be fetched from Catalog anytime
+        }
       }
 
       void invalidateCatalogCache();

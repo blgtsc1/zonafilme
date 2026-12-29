@@ -1,5 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { invalidatePublicCatalogCache } from '@/lib/serverCatalog';
 import {
+  autoFetchAndSaveSubtitle,
+  downloadOnlineSubtitle,
+  getSubtitleProviderStatus,
+  searchOnlineSubtitles,
+  translateVttToRomanian,
+  type SubtitleProviderId,
+} from '@/lib/subtitleProviders';
+import {
+  convertSubtitleBufferToVtt,
   deleteSubtitleRecord,
   listAllSubtitleRecords,
   saveManualSubtitle,
@@ -30,7 +40,10 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { subtitles: listAllSubtitleRecords() },
+    {
+      subtitles: listAllSubtitleRecords(),
+      providers: getSubtitleProviderStatus(),
+    },
     { status: 200, headers: { 'Cache-Control': 'no-store' } }
   );
 }
@@ -63,6 +76,95 @@ export async function POST(req: NextRequest) {
   const action = typeof body.action === 'string' ? body.action.trim() : '';
 
   try {
+    if (action === 'search_online') {
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const tmdbId = typeof body.tmdbId === 'string' ? body.tmdbId.trim() : '';
+      const year = Number(body.year) || undefined;
+      const includeEnglish = body.includeEnglish !== false;
+      const result = await searchOnlineSubtitles({ title, tmdbId, year, includeEnglish });
+      return NextResponse.json({ ok: true, ...result }, { status: 200 });
+    }
+
+    if (action === 'install_online') {
+      const slug = typeof body.slug === 'string' ? body.slug.trim() : '';
+      const provider = String(body.provider || '').trim() as SubtitleProviderId;
+      const downloadRef = typeof body.downloadRef === 'string' ? body.downloadRef.trim() : '';
+      const releaseName = typeof body.releaseName === 'string' ? body.releaseName.trim() : 'subtitrare.srt';
+      const language = body.language === 'en' ? 'en' : 'ro';
+      const translateToRo = body.translateToRo === true;
+
+      if (!slug || !downloadRef || !['opensubtitles', 'subdl', 'opensubtitles_public'].includes(provider)) {
+        return NextResponse.json({ error: 'Date invalide pentru instalarea subtitrării.' }, { status: 400 });
+      }
+
+      const { buffer, filename } = await downloadOnlineSubtitle({
+        provider,
+        downloadRef,
+        releaseName,
+      });
+
+      let finalBuf = buffer;
+      let finalLang = language;
+      let finalLabel = language === 'ro' ? 'Română' : 'Engleză';
+      let finalName = filename;
+
+      if (translateToRo && language === 'en') {
+        const enVtt = convertSubtitleBufferToVtt(buffer);
+        const roVtt = await translateVttToRomanian(enVtt);
+        finalBuf = Buffer.from(roVtt, 'utf8');
+        finalLang = 'ro';
+        finalLabel = 'Română (auto)';
+        finalName = `[RO-Auto] ${filename}`;
+      }
+
+      const rec = saveManualSubtitle({
+        slug,
+        buffer: finalBuf,
+        filename: finalName,
+        language: finalLang,
+        label: finalLabel,
+        source: 'auto',
+      });
+      invalidatePublicCatalogCache();
+
+      return NextResponse.json(
+        {
+          ok: true,
+          subtitle: toPublicInfo(rec),
+          message: translateToRo
+            ? `Subtitrarea a fost tradusă automat EN→RO și atașată (${filename}).`
+            : `Subtitrarea „${filename}” a fost descărcată și atașată automat.`,
+        },
+        { status: 200 }
+      );
+    }
+
+    if (action === 'auto_fetch') {
+      const slug = typeof body.slug === 'string' ? body.slug.trim() : '';
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const tmdbId = typeof body.tmdbId === 'string' ? body.tmdbId.trim() : '';
+      const year = Number(body.year) || undefined;
+      const allowTranslateFallback = body.allowTranslateFallback !== false;
+
+      if (!slug || (!tmdbId && !title)) {
+        return NextResponse.json(
+          { error: 'Slug-ul și titlul sau TMDB ID sunt obligatorii.' },
+          { status: 400 }
+        );
+      }
+
+      const result = await autoFetchAndSaveSubtitle({
+        slug,
+        tmdbId,
+        title,
+        year,
+        allowTranslateFallback,
+      });
+      if (result.found) invalidatePublicCatalogCache();
+
+      return NextResponse.json({ ok: true, ...result }, { status: 200 });
+    }
+
     if (action === 'upload') {
       const slug = typeof body.slug === 'string' ? body.slug.trim() : '';
       const filename = typeof body.filename === 'string' ? body.filename.trim() : 'subtitrare.srt';
@@ -88,7 +190,9 @@ export async function POST(req: NextRequest) {
         filename,
         language,
         label,
+        source: 'manual',
       });
+      invalidatePublicCatalogCache();
 
       return NextResponse.json(
         {
@@ -127,6 +231,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Lipsește slug-ul filmului.' }, { status: 400 });
       }
       deleteSubtitleRecord(slug);
+      invalidatePublicCatalogCache();
       return NextResponse.json(
         { ok: true, message: 'Subtitrarea a fost ștearsă.' },
         { status: 200 }
