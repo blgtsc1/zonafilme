@@ -134,6 +134,23 @@ function formatTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function shouldStartWithProxy(rawUrl: string, sourceType: 'hls' | 'video'): boolean {
+  if (sourceType !== 'hls' || !rawUrl) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
+    // Hosts known to send locked CORS (Access-Control-Allow-Origin: https://sitefilme.com)
+    // require our same-origin proxy & Nginx HLS cache.
+    if (/^stf\d+\.vip$/.test(host) || host === 'filmm.link' || host.endsWith('.filmm.link')) {
+      return true;
+    }
+    // Other HLS hosts (e.g. SprintCDN edge.*) often allow open CORS (*) from home IPs
+    // while blocking datacenter/VPS proxy IPs with HTTP 403 — play directly first!
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 export function HlsVideoPlayer({
   src,
   poster,
@@ -300,10 +317,18 @@ export function HlsVideoPlayer({
     };
   }, [hasStarted, isBuffering, errorMessage]);
   const [errorHint, setErrorHint] = useState<string | null>(null);
-  // External .m3u8 hosts (filmm.link and similar) send a locked CORS origin, so the
-  // browser cannot load them directly. Start those through the same-origin proxy.
-  const [useProxy, setUseProxy] = useState(sourceType === 'hls');
+  // Locked-CORS hosts (stf*.vip, filmm.link) start via /api/hls-proxy; open-CORS CDN
+  // hosts (edge.rrfzaqyu.com etc.) play directly first to avoid datacenter HTTP 403.
+  const [useProxy, setUseProxy] = useState(() => shouldStartWithProxy(src, sourceType));
+  const triedProxyRef = useRef(false);
+  const triedDirectRef = useRef(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+
+  useEffect(() => {
+    triedProxyRef.current = false;
+    triedDirectRef.current = false;
+    setUseProxy(shouldStartWithProxy(src, sourceType));
+  }, [src, sourceType]);
 
   const effectiveSrc = useProxy
     ? `/api/hls-proxy?url=${encodeURIComponent(src)}`
@@ -313,6 +338,12 @@ export function HlsVideoPlayer({
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !src) return;
+
+    if (useProxy) {
+      triedProxyRef.current = true;
+    } else {
+      triedDirectRef.current = true;
+    }
 
     let destroyed = false;
     let hls: Hls | null = null;
@@ -365,9 +396,13 @@ export function HlsVideoPlayer({
     };
 
     const handleNativeError = () => {
-      if (destroyed) return;
-      if (!useProxy) {
+      if (destroyed || isResettingRef.current) return;
+      if (!useProxy && !triedProxyRef.current) {
         setUseProxy(true);
+        return;
+      }
+      if (useProxy && !triedDirectRef.current) {
+        setUseProxy(false);
         return;
       }
       setIsBuffering(false);
@@ -488,11 +523,18 @@ export function HlsVideoPlayer({
             return;
           }
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            if (!useProxy) {
-              // Automatically retry through our server-side HLS proxy to bypass browser CORS restrictions
+            if (!useProxy && !triedProxyRef.current) {
+              // Direct failed (e.g. locked CORS) — silently switch to server-side proxy
               hls?.destroy();
               hlsRef.current = null;
               setUseProxy(true);
+              return;
+            }
+            if (useProxy && !triedDirectRef.current) {
+              // Proxy failed (e.g. CDN HTTP 403 blocking VPS IP) — silently fall back to direct
+              hls?.destroy();
+              hlsRef.current = null;
+              setUseProxy(false);
               return;
             }
             setIsBuffering(false);
@@ -942,9 +984,11 @@ export function HlsVideoPlayer({
 
   const handleRetry = () => {
     wantPlayRef.current = true;
+    triedProxyRef.current = false;
+    triedDirectRef.current = false;
     setErrorMessage(null);
     setErrorHint(null);
-    setUseProxy(false);
+    setUseProxy((prev) => !prev);
     setIsBuffering(true);
     setReloadNonce((n) => n + 1);
   };
