@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Film } from 'lucide-react';
+import { getTmdbImageProps } from '@/lib/mediaUrl';
 
 interface PosterThumbnailProps {
   src?: string;
@@ -40,13 +41,20 @@ export function PosterThumbnail({
     );
   }
 
+  const tmdbImg = getTmdbImageProps(
+    trimmed,
+    size === 'sm' ? 'poster_sm' : 'poster_lg'
+  );
+
   return (
     <div
       className={`${dimensions} bg-[var(--zf-surface-2)] border border-[var(--zf-border)] overflow-hidden relative`}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={trimmed}
+        src={tmdbImg.src || trimmed}
+        srcSet={tmdbImg.srcSet}
+        sizes={tmdbImg.sizes}
         alt={alt}
         width={size === 'lg' ? 300 : 80}
         height={size === 'lg' ? 450 : 120}

@@ -1,11 +1,34 @@
 import type { Metadata, Viewport } from 'next';
+import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import { AnalyticsTracker } from '@/components/AnalyticsTracker';
 import { AnnouncementBanner } from '@/components/AnnouncementBanner';
 import { PushOptInPrompt } from '@/components/PushOptInPrompt';
 import { UserAuthProvider } from '@/components/UserAuthProvider';
+import { listActiveAnnouncements } from '@/lib/pushStore';
 import { ENTITY_LINKS, SITE_URL } from '@/lib/serverCatalog';
 import { getSiteConfig } from '@/lib/siteConfigStore';
 import './globals.css';
+
+const dmSans = DM_Sans({
+  subsets: ['latin', 'latin-ext'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-dm-sans',
+  display: 'swap',
+});
+
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ['latin', 'latin-ext'],
+  weight: ['500', '600', '700', '800'],
+  variable: '--font-plus-jakarta',
+  display: 'swap',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin', 'latin-ext'],
+  weight: ['400', '500', '700'],
+  variable: '--font-jetbrains-mono',
+  display: 'swap',
+});
 
 export const dynamic = 'force-dynamic';
 
@@ -137,14 +160,19 @@ function buildThemeInitScript(theme: 'netflix' | 'dark' | 'light'): string {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const { defaultTheme } = getSiteConfig();
+  const initialAnnouncements = listActiveAnnouncements();
   const htmlClass = defaultTheme === 'light' ? 'light' : 'dark';
   const themeScript = buildThemeInitScript(defaultTheme);
+  const fontVars = `${dmSans.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`;
   return (
-    <html lang="ro" className={htmlClass} data-theme={defaultTheme} suppressHydrationWarning>
+    <html
+      lang="ro"
+      className={`${htmlClass} ${fontVars}`}
+      data-theme={defaultTheme}
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link rel="me" href={ENTITY_LINKS.github} />
         <link rel="me" href={ENTITY_LINKS.hfOrg} />
         <link rel="me" href={ENTITY_LINKS.hfSpace} />
@@ -154,11 +182,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           type="application/rss+xml"
           title="ZonaFilme RSS 2.0"
           href={`${SITE_URL}/rss.xml`}
-        />
-        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
         />
         <script
           type="application/ld+json"
@@ -171,7 +194,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       >
         <AnalyticsTracker />
         <UserAuthProvider>
-          <AnnouncementBanner />
+          <AnnouncementBanner initialAnnouncements={initialAnnouncements} />
           <PushOptInPrompt />
           {children}
         </UserAuthProvider>

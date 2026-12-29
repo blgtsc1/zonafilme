@@ -33,20 +33,28 @@ function saveIdList(key: string, ids: string[]): void {
   }
 }
 
-export function AnnouncementBanner() {
+export function AnnouncementBanner({
+  initialAnnouncements = [],
+}: {
+  initialAnnouncements?: PublicAnnouncement[];
+}) {
   const pathname = usePathname();
-  const [items, setItems] = useState<PublicAnnouncement[]>([]);
+  const [items, setItems] = useState<PublicAnnouncement[]>(initialAnnouncements);
   const [dismissedBanner, setDismissedBanner] = useState<string[]>([]);
   const [dismissedToast, setDismissedToast] = useState<string[]>([]);
-  const [hydrated, setHydrated] = useState(false);
+  const [hydrated, setHydrated] = useState(initialAnnouncements.length > 0);
 
   useEffect(() => {
     if (pathname?.startsWith('/admin')) return;
-    setDismissedBanner(readIdList(DISMISSED_KEY));
-    setDismissedToast(readIdList(TOAST_DISMISSED_KEY));
-    setHydrated(true);
 
     let active = true;
+    const initTimer = window.setTimeout(() => {
+      if (!active) return;
+      setDismissedBanner(readIdList(DISMISSED_KEY));
+      setDismissedToast(readIdList(TOAST_DISMISSED_KEY));
+      setHydrated(true);
+    }, 0);
+
     const load = () => {
       fetch('/api/announcements', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
@@ -57,13 +65,15 @@ export function AnnouncementBanner() {
         })
         .catch(() => undefined);
     };
-    load();
+    const initialFetch = window.setTimeout(load, initialAnnouncements.length > 0 ? 15_000 : 100);
     const timer = window.setInterval(load, 25_000);
     return () => {
       active = false;
+      window.clearTimeout(initTimer);
+      window.clearTimeout(initialFetch);
       window.clearInterval(timer);
     };
-  }, [pathname]);
+  }, [initialAnnouncements.length, pathname]);
 
   if (pathname?.startsWith('/admin') || !hydrated) return null;
 

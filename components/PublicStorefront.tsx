@@ -33,6 +33,7 @@ import {
   scoreMovieSearchMatch,
 } from '@/lib/genreSlug';
 import type { LiveStatsSnapshot } from '@/lib/liveStatsTypes';
+import { getTmdbImageProps } from '@/lib/mediaUrl';
 import { isEroticMovie, MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
 import type { SeriesRecord } from '@/lib/seriesTypes';
 import {
@@ -1196,24 +1197,34 @@ function PublicStorefrontInner({
             aria-label="Film reprezentativ"
             onMouseEnter={() => setHeroPaused(true)}
             onMouseLeave={() => setHeroPaused(false)}
-            className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-white/10 bg-[#0b0b0b] min-h-[340px] sm:min-h-[420px] lg:min-h-[460px] flex items-end shadow-2xl shadow-black/60"
+            className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-white/10 bg-[#0b0b0b] min-h-[380px] sm:min-h-[430px] lg:min-h-[460px] flex items-end shadow-2xl shadow-black/60"
           >
             {(activeHeroMovie.backdropUrl || activeHeroMovie.posterUrl) && (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img
-                key={activeHeroMovie.id}
-                src={activeHeroMovie.backdropUrl || activeHeroMovie.posterUrl}
-                alt={activeHeroMovie.title}
-                width={1280}
-                height={720}
-                loading="eager"
-                fetchPriority="high"
-                decoding="async"
-                referrerPolicy="no-referrer"
-                className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${
-                  activeHeroMovie.backdropUrl ? 'opacity-85' : 'opacity-45 blur-md scale-110'
-                }`}
-              />
+              (() => {
+                const heroImg = getTmdbImageProps(
+                  activeHeroMovie.backdropUrl || activeHeroMovie.posterUrl,
+                  activeHeroMovie.backdropUrl ? 'backdrop' : 'poster_lg'
+                );
+                return (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    key={activeHeroMovie.id}
+                    src={heroImg.src || activeHeroMovie.backdropUrl || activeHeroMovie.posterUrl}
+                    srcSet={heroImg.srcSet}
+                    sizes={heroImg.sizes}
+                    alt={activeHeroMovie.title}
+                    width={1280}
+                    height={720}
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${
+                      activeHeroMovie.backdropUrl ? 'opacity-85' : 'opacity-45 blur-md scale-110'
+                    }`}
+                  />
+                );
+              })()
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/60 to-black/20" />
             <div className="absolute inset-0 bg-gradient-to-r from-[#141414]/95 via-[#141414]/65 to-transparent" />
@@ -1301,17 +1312,17 @@ function PublicStorefrontInner({
                   </p>
                 )}
 
-                <div className="pt-1.5 flex items-center flex-wrap gap-2.5 sm:gap-3">
+                <div className="pt-1.5 flex items-center flex-wrap gap-3.5 sm:gap-4">
                   <Link
                     href={`/film/${encodeURIComponent(activeHeroMovie.slug)}`}
-                    className="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 sm:py-3 rounded-xl bg-[var(--zf-gold)] hover:bg-[var(--zf-gold-hover)] text-[var(--zf-gold-text)] text-xs sm:text-sm font-extrabold transition-colors shadow-xl"
+                    className="inline-flex items-center gap-2 min-h-[44px] px-5 sm:px-6 py-2.5 sm:py-3 rounded-xl bg-[var(--zf-gold)] hover:bg-[var(--zf-gold-hover)] text-[var(--zf-gold-text)] text-xs sm:text-sm font-extrabold transition-colors shadow-xl"
                   >
                     <Play className="w-4 h-4 fill-current" />
                     Vizionează acum
                   </Link>
                   <Link
                     href={`/film/${encodeURIComponent(activeHeroMovie.slug)}#despre`}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 sm:py-3 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-sm border border-white/20 text-white text-xs sm:text-sm font-bold transition-colors"
+                    className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 sm:py-3 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-sm border border-white/20 text-white text-xs sm:text-sm font-bold transition-colors"
                   >
                     <Info className="w-4 h-4" />
                     Vezi detalii
@@ -1324,23 +1335,29 @@ function PublicStorefrontInner({
                   href={`/film/${encodeURIComponent(activeHeroMovie.slug)}`}
                   className="hidden md:block w-[132px] lg:w-[152px] shrink-0 rounded-xl overflow-hidden border border-white/25 shadow-2xl hover:scale-[1.03] transition-transform"
                 >
-                  <PosterThumbnail src={activeHeroMovie.posterUrl} alt={activeHeroMovie.title} size="lg" priority />
+                  <PosterThumbnail src={activeHeroMovie.posterUrl} alt={activeHeroMovie.title} size="lg" />
                 </Link>
               )}
             </div>
 
             {featuredMovies.length > 1 && (
-              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5">
+              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1">
                 {featuredMovies.map((m, idx) => (
                   <button
                     key={m.id}
                     type="button"
                     aria-label={`Afișează filmul recomandat ${idx + 1}: ${m.title}`}
                     onClick={() => setHeroIndex(idx)}
-                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                      idx === safeHeroIndex ? 'w-6 bg-[#e50914]' : 'w-2 bg-white/40 hover:bg-white/70'
-                    }`}
-                  />
+                    className="w-7 h-7 flex items-center justify-center cursor-pointer focus:outline-none"
+                  >
+                    <span
+                      className={`h-1.5 rounded-full transition-opacity duration-200 ${
+                        idx === safeHeroIndex
+                          ? 'w-5 bg-[#d80712] opacity-100'
+                          : 'w-2 bg-white/60 opacity-75 hover:opacity-100'
+                      }`}
+                    />
+                  </button>
                 ))}
               </div>
             )}
@@ -1366,7 +1383,21 @@ function PublicStorefrontInner({
                         {(movie.backdropUrl || movie.posterUrl) && (
                           /* eslint-disable-next-line @next/next/no-img-element */
                           <img
-                            src={movie.backdropUrl || movie.posterUrl}
+                            src={
+                              getTmdbImageProps(
+                                movie.backdropUrl || movie.posterUrl,
+                                movie.backdropUrl ? 'backdrop' : 'poster_lg'
+                              ).src ||
+                              movie.backdropUrl ||
+                              movie.posterUrl
+                            }
+                            srcSet={
+                              getTmdbImageProps(
+                                movie.backdropUrl || movie.posterUrl,
+                                movie.backdropUrl ? 'backdrop' : 'poster_lg'
+                              ).srcSet
+                            }
+                            sizes="(max-width: 640px) 240px, 275px"
                             alt={movie.title}
                             width={480}
                             height={270}

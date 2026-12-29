@@ -150,7 +150,7 @@ export function UserAuthProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       try {
         const [{ auth }, { onAuthStateChanged }] = await Promise.all([
-          import('@/lib/firebase'),
+          import('@/lib/firebaseApp'),
           import('firebase/auth'),
         ]);
         if (!active) return;
@@ -204,7 +204,7 @@ export function UserAuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOutUser = useCallback(async () => {
     const [{ auth }, { signOut }] = await Promise.all([
-      import('@/lib/firebase'),
+      import('@/lib/firebaseApp'),
       import('firebase/auth'),
     ]);
     await signOut(auth);
@@ -235,7 +235,7 @@ export function UserAuthProvider({ children }: { children: React.ReactNode }) {
     setBusy(true);
     try {
       const [{ auth }, fbAuth] = await Promise.all([
-        import('@/lib/firebase'),
+        import('@/lib/firebaseApp'),
         import('firebase/auth'),
       ]);
       if (modalMode === 'register') {
@@ -260,7 +260,7 @@ export function UserAuthProvider({ children }: { children: React.ReactNode }) {
     setGoogleBusy(true);
     try {
       const [{ auth, googleProvider }, { signInWithPopup }] = await Promise.all([
-        import('@/lib/firebase'),
+        import('@/lib/firebaseApp'),
         import('firebase/auth'),
       ]);
       await signInWithPopup(auth, googleProvider);

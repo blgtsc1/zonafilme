@@ -91,3 +91,38 @@ export function detectWatchSourceType(url: string): WatchSourceType {
     return 'none';
   }
 }
+
+export type TmdbImagePreset = 'poster_sm' | 'poster_lg' | 'backdrop';
+
+export function getTmdbImageProps(
+  rawUrl: string,
+  preset: TmdbImagePreset
+): { src: string; srcSet?: string; sizes?: string } {
+  const url = (rawUrl || '').trim();
+  if (!url) return { src: '' };
+  const match = url.match(/^https:\/\/image\.tmdb\.org\/t\/p\/(?:w\d+|original)\/(.+)$/i);
+  if (!match || !match[1]) {
+    return { src: url };
+  }
+  const suffix = match[1];
+  const base = 'https://image.tmdb.org/t/p';
+  if (preset === 'poster_sm') {
+    return {
+      src: `${base}/w185/${suffix}`,
+      srcSet: `${base}/w92/${suffix} 92w, ${base}/w185/${suffix} 185w`,
+      sizes: '64px',
+    };
+  }
+  if (preset === 'poster_lg') {
+    return {
+      src: `${base}/w342/${suffix}`,
+      srcSet: `${base}/w185/${suffix} 185w, ${base}/w342/${suffix} 342w, ${base}/w500/${suffix} 500w`,
+      sizes: '(max-width: 640px) 44vw, (max-width: 1024px) 24vw, 220px',
+    };
+  }
+  return {
+    src: `${base}/w780/${suffix}`,
+    srcSet: `${base}/w780/${suffix} 780w, ${base}/w1280/${suffix} 1280w`,
+    sizes: '(max-width: 768px) 100vw, 1280px',
+  };
+}

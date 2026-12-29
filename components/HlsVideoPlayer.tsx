@@ -17,6 +17,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { getTmdbImageProps } from '@/lib/mediaUrl';
 
 export interface ExternalSubtitleTrack {
   url: string;
@@ -1182,23 +1183,30 @@ export function HlsVideoPlayer({
           className="absolute inset-0 z-10 flex items-center justify-center bg-black overflow-hidden cursor-pointer group/cover"
         >
           {backdrop ? (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
-              src={backdrop}
-              alt={title}
-              width={1280}
-              height={720}
-              loading="eager"
-              fetchPriority="high"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover/cover:opacity-95 transition-opacity"
-            />
+            (() => {
+              const bd = getTmdbImageProps(backdrop, 'backdrop');
+              return (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={bd.src || backdrop}
+                  srcSet={bd.srcSet}
+                  sizes={bd.sizes}
+                  alt={title}
+                  width={1280}
+                  height={720}
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover/cover:opacity-95 transition-opacity"
+                />
+              );
+            })()
           ) : poster ? (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={poster}
+                src={getTmdbImageProps(poster, 'poster_sm').src || poster}
                 alt=""
                 width={300}
                 height={450}
@@ -1207,18 +1215,25 @@ export function HlsVideoPlayer({
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover opacity-40 blur-2xl scale-125 pointer-events-none"
               />
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={poster}
-                alt={title}
-                width={300}
-                height={450}
-                loading="eager"
-                fetchPriority="high"
-                decoding="async"
-                referrerPolicy="no-referrer"
-                className="relative h-[88%] max-w-[46%] object-contain rounded-lg shadow-2xl border border-white/15"
-              />
+              {(() => {
+                const p = getTmdbImageProps(poster, 'poster_lg');
+                return (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={p.src || poster}
+                    srcSet={p.srcSet}
+                    sizes={p.sizes}
+                    alt={title}
+                    width={300}
+                    height={450}
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="relative h-[88%] max-w-[46%] object-contain rounded-lg shadow-2xl border border-white/15"
+                  />
+                );
+              })()}
             </>
           ) : null}
           <span className="absolute inset-0 bg-black/30 group-hover/cover:bg-black/20 transition-colors" />
