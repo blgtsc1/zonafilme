@@ -25,6 +25,11 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   transpilePackages: ['motion'],
   async headers() {
+    const tizenCorsHeaders = [
+      { key: 'Access-Control-Allow-Origin', value: '*' },
+      { key: 'Access-Control-Allow-Methods', value: 'GET, HEAD, OPTIONS' },
+      { key: 'Access-Control-Allow-Headers', value: 'Content-Type, Accept, Range' },
+    ];
     return [
       {
         source: '/(.*)',
@@ -40,6 +45,12 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      { source: '/api/movies/catalog', headers: tizenCorsHeaders },
+      { source: '/api/movies/search', headers: tizenCorsHeaders },
+      { source: '/api/series', headers: tizenCorsHeaders },
+      { source: '/api/subtitles/lookup', headers: tizenCorsHeaders },
+      { source: '/api/subtitles/file/:path*', headers: tizenCorsHeaders },
+      { source: '/api/hls-proxy', headers: tizenCorsHeaders },
     ];
   },
   async rewrites() {
