@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowRight, HandHeart, Heart, Sparkles, X } from 'lucide-react';
+import { ArrowRight, HandHeart, Heart, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { DonationsConfig } from '@/lib/donationsConfigTypes';
 
 const DISMISS_KEY = 'zf_donate_float_dismissed_v1';
@@ -95,6 +95,10 @@ export function FloatingDonateWidget({ initialConfig }: { initialConfig: Donatio
               </span>
               <p className="font-display text-sm sm:text-base font-extrabold text-[var(--zf-text)] leading-snug">
                 Ținem ZonaFilme rapid și gratuit
+              </p>
+              <p className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                Fără reclame ca pe alte site-uri!
               </p>
             </div>
             <button

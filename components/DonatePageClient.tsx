@@ -335,6 +335,21 @@ export function DonatePageClient({ initialConfig }: { initialConfig: DonationsCo
                 </div>
               )}
 
+              {/* Prominent No-Ads Guarantee Banner */}
+              <div className="max-w-2xl mx-auto rounded-2xl border border-emerald-400/35 bg-gradient-to-r from-emerald-500/12 via-emerald-400/8 to-[#f5b800]/10 backdrop-blur-md px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row items-center justify-center gap-2.5 sm:gap-3 text-center sm:text-left shadow-[0_10px_30px_rgba(16,185,129,0.12)]">
+                <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 shrink-0">
+                  <ShieldCheck className="w-5 h-5" />
+                </span>
+                <div className="space-y-0.5">
+                  <p className="text-xs sm:text-sm font-extrabold text-emerald-300">
+                    100% fără reclame enervante
+                  </p>
+                  <p className="text-xs text-[var(--zf-text-soft)] leading-relaxed">
+                    Fiecare donație ne ajută să plătim serverele și să nu punem reclame agresive ca pe alte site-uri de filme!
+                  </p>
+                </div>
+              </div>
+
               {/* Monthly Server Goal Bar */}
               {initialConfig.goalEnabled && (
                 <div className="max-w-xl mx-auto rounded-2xl border border-[#f5b800]/30 bg-[var(--zf-surface-2)]/85 backdrop-blur-md p-4 sm:p-5 space-y-2.5 text-left">

@@ -86,7 +86,7 @@ export const DEFAULT_DONATIONS_CONFIG: DonationsConfig = {
   subtitle:
     'Donațiile tale acoperă costurile lunare pentru servere, stocare rapidă și subtitrări în română — astfel încât filmele să pornească instant și să adăugăm mereu titluri noi.',
   perkNote:
-    'Fiecare donație contează! Orice sumă, oricât de mică, ne ajută direct să menținem site-ul online și fără blocaje.',
+    'Donațiile tale ne ajută să nu avem reclame enervante ca pe alte site-uri și să păstrăm filmele rapide și gratuite!',
   goalEnabled: true,
   goalLabel: 'Cost lunar servere, stocare & streaming rapid',
   goalTargetRon: 500,
