@@ -213,3 +213,166 @@ html.light .zf-chat-pulse {
     animation: none;
   }
 }
+
+/* === STREAMIT OTT THEME (selectable from Admin Panel; leaves existing themes intact) === */
+.zf-streamit-only {
+  display: none !important;
+}
+
+.zf-streamit-only-block {
+  display: none !important;
+}
+
+html[data-theme="streamit"] .zf-streamit-only {
+  display: flex !important;
+}
+
+html[data-theme="streamit"] .zf-streamit-only-block {
+  display: block !important;
+}
+
+html[data-theme="streamit"] .zf-streamit-hide {
+  display: none !important;
+}
+
+@media (max-width: 767px) {
+  html[data-theme="streamit"] .zf-streamit-dots-keep-mobile {
+    display: flex !important;
+  }
+}
+
+html[data-theme="streamit"] {
+  color-scheme: dark;
+  --font-sans: var(--font-roboto), "Roboto", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-roboto), "Roboto", ui-sans-serif, system-ui, sans-serif;
+  --zf-bg: #000000;
+  --zf-surface: #141314;
+  --zf-surface-2: #1c1b1c;
+  --zf-surface-hover: #262525;
+  --zf-border: #262525;
+  --zf-border-strong: rgba(255, 255, 255, 0.22);
+  --zf-text: #ffffff;
+  --zf-text-soft: #d1d0cf;
+  --zf-muted: rgba(209, 208, 207, 0.72);
+  --zf-gold: #e50914;
+  --zf-gold-hover: #b70710;
+  --zf-gold-text: #ffffff;
+  --zf-accent-text: #e50914;
+  --zf-accent-soft: rgba(229, 9, 20, 0.16);
+  --zf-header-bg: rgba(20, 19, 20, 0.96);
+  --zf-streamit-vip: #ecba12;
+}
+
+html[data-theme="streamit"] ::selection {
+  background-color: rgba(229, 9, 20, 0.45);
+  color: #ffffff;
+}
+
+html[data-theme="streamit"] header.zf-site-header {
+  background-color: rgba(20, 19, 20, 0.96);
+  border-bottom-color: #262525;
+}
+
+html[data-theme="streamit"] .zf-brand-badge {
+  border-radius: 4px;
+  background-color: #e50914;
+  border-color: #e50914;
+  color: #ffffff;
+}
+
+html[data-theme="streamit"] .zf-nav-premium-pill {
+  background-color: rgba(236, 186, 18, 0.16);
+  border: 1px solid rgba(236, 186, 18, 0.48);
+  color: #ecba12 !important;
+  border-radius: 4px;
+  padding: 0.3rem 0.7rem;
+  font-weight: 700;
+}
+
+html[data-theme="streamit"] .zf-nav-premium-pill:hover {
+  background-color: rgba(236, 186, 18, 0.25);
+  border-color: #ecba12;
+}
+
+html[data-theme="streamit"] .zf-hero-banner {
+  border-radius: 4px;
+  border-color: #262525;
+  background-color: #000000;
+}
+
+html[data-theme="streamit"] .zf-hero-title {
+  text-shadow: 0 4px 10px rgba(0, 0, 0, 0.85);
+}
+
+html[data-theme="streamit"] .zf-hero-cta {
+  border-radius: 4px;
+  background-color: #e50914;
+  color: #ffffff;
+}
+
+html[data-theme="streamit"] .zf-hero-cta:hover {
+  background-color: #b70710;
+}
+
+html[data-theme="streamit"] .zf-hero-cta-secondary {
+  border-radius: 4px;
+  background-color: rgba(20, 19, 20, 0.78);
+  border-color: #262525;
+}
+
+html[data-theme="streamit"] .zf-hero-cta-secondary:hover {
+  background-color: #262525;
+}
+
+html[data-theme="streamit"] .zf-poster-card-frame {
+  border-radius: 4px !important;
+}
+
+html[data-theme="streamit"] .zf-poster-card-overlay {
+  background: linear-gradient(0deg, rgba(20, 19, 20, 0.55), rgba(20, 19, 20, 0.35)),
+    linear-gradient(360deg, #000000 4.12%, rgba(0, 0, 0, 0) 65.29%);
+}
+
+html[data-theme="streamit"] .zf-view-all-btn {
+  background-color: transparent;
+  border-color: transparent;
+  color: #e50914;
+  border-radius: 4px;
+  padding-inline: 0.4rem;
+}
+
+html[data-theme="streamit"] .zf-view-all-btn:hover {
+  background-color: transparent;
+  border-color: transparent;
+  color: #ff4d55;
+}
+
+html[data-theme="streamit"] .zf-carousel-arrow {
+  border-color: rgba(255, 255, 255, 0.3);
+  background-color: rgba(20, 19, 20, 0.75);
+}
+
+html[data-theme="streamit"] .zf-carousel-arrow:hover {
+  background-color: #e50914;
+  border-color: #e50914;
+  color: #ffffff;
+}
+
+html[data-theme="streamit"] .zf-streamit-imdb-chip {
+  align-items: center;
+  gap: 0.35rem;
+}
+
+html[data-theme="streamit"] .zf-streamit-rank {
+  font-weight: 900;
+  font-size: 4.25rem;
+  line-height: 0.82;
+  color: #ffffff;
+  -webkit-text-stroke: 2px rgba(20, 19, 20, 0.85);
+  text-shadow: 0 4px 14px rgba(0, 0, 0, 0.92), 0 0 2px #000000;
+}
+
+html[data-theme="streamit"] footer.zf-site-footer {
+  background-color: #121212;
+  border-top-color: #262525;
+}

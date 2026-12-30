@@ -13,6 +13,7 @@ interface MoviePosterCardProps {
   badgeOverride?: string;
   viewsCount?: number;
   compactMeta?: boolean;
+  rankNumber?: number;
 }
 
 export function MoviePosterCard({
@@ -22,6 +23,7 @@ export function MoviePosterCard({
   badgeOverride,
   viewsCount,
   compactMeta = false,
+  rankNumber,
 }: MoviePosterCardProps) {
   const qualityLabel = movie.quality && movie.quality !== 'Full HD' ? movie.quality : '';
   const isAdult = isEroticMovie(movie);
@@ -34,7 +36,7 @@ export function MoviePosterCard({
         href={cardHref}
         className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-[#e50914] rounded-xl"
       >
-        <div className="relative rounded-xl overflow-hidden bg-[var(--zf-surface-2)] ring-1 ring-white/[0.06] group-hover:ring-[#e50914]/60 shadow-md group-hover:shadow-xl group-hover:shadow-black/50 transition-all duration-200">
+        <div className="zf-poster-card-frame relative rounded-xl overflow-hidden bg-[var(--zf-surface-2)] ring-1 ring-white/[0.06] group-hover:ring-[#e50914]/60 shadow-md group-hover:shadow-xl group-hover:shadow-black/50 transition-all duration-200">
           <div className="transition-transform duration-300 group-hover:scale-[1.04]">
             <PosterThumbnail
               src={movie.posterUrl}
@@ -45,7 +47,7 @@ export function MoviePosterCard({
           </div>
 
           {/* Subtle hover gradient + play pill */}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center">
+          <div className="zf-poster-card-overlay pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center">
             <span className="w-11 h-11 rounded-full bg-[#e50914]/95 text-white flex items-center justify-center shadow-xl scale-90 group-hover:scale-100 transition-transform duration-200">
               <Play className="w-5 h-5 fill-current ml-0.5" />
             </span>
@@ -106,6 +108,16 @@ export function MoviePosterCard({
             <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-sm text-zinc-200 text-[10px] font-mono tabular-nums">
               <Eye className="w-2.5 h-2.5 text-[#e50914]" />
               {viewsCount}
+            </span>
+          )}
+
+          {/* Streamit-only Top 10 overlapping numeral */}
+          {typeof rankNumber === 'number' && rankNumber >= 1 && rankNumber <= 10 && (
+            <span
+              aria-hidden="true"
+              className="zf-streamit-only-block zf-streamit-rank pointer-events-none select-none absolute -bottom-2 right-2 z-10"
+            >
+              {rankNumber}
             </span>
           )}
         </div>

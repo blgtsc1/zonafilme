@@ -129,6 +129,7 @@ function MovieRowSection({
   statsMap,
   badgeFn,
   showViews = false,
+  showTopRank = false,
   onViewAll,
   viewAllLabel = 'Vezi tot',
 }: {
@@ -141,6 +142,7 @@ function MovieRowSection({
   statsMap: Record<string, MovieEngagementStats>;
   badgeFn?: (movie: Movie) => string | undefined;
   showViews?: boolean;
+  showTopRank?: boolean;
   onViewAll?: () => void;
   viewAllLabel?: string;
 }) {
@@ -173,7 +175,7 @@ function MovieRowSection({
               type="button"
               onClick={() => scrollByDir(-1)}
               aria-label={`Derulează stânga în ${title}`}
-              className="w-8 h-8 rounded-full bg-[var(--zf-surface)] border border-[var(--zf-border)] hover:border-[var(--zf-gold)] flex items-center justify-center text-[var(--zf-text-soft)] hover:text-[var(--zf-text)] transition-colors cursor-pointer"
+              className="zf-carousel-arrow w-8 h-8 rounded-full bg-[var(--zf-surface)] border border-[var(--zf-border)] hover:border-[var(--zf-gold)] flex items-center justify-center text-[var(--zf-text-soft)] hover:text-[var(--zf-text)] transition-colors cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -181,7 +183,7 @@ function MovieRowSection({
               type="button"
               onClick={() => scrollByDir(1)}
               aria-label={`Derulează dreapta în ${title}`}
-              className="w-8 h-8 rounded-full bg-[var(--zf-surface)] border border-[var(--zf-border)] hover:border-[var(--zf-gold)] flex items-center justify-center text-[var(--zf-text-soft)] hover:text-[var(--zf-text)] transition-colors cursor-pointer"
+              className="zf-carousel-arrow w-8 h-8 rounded-full bg-[var(--zf-surface)] border border-[var(--zf-border)] hover:border-[var(--zf-gold)] flex items-center justify-center text-[var(--zf-text-soft)] hover:text-[var(--zf-text)] transition-colors cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -190,7 +192,7 @@ function MovieRowSection({
             <button
               type="button"
               onClick={onViewAll}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--zf-surface)] hover:bg-[var(--zf-surface-2)] border border-[var(--zf-border)] hover:border-[var(--zf-gold)] text-xs font-bold text-[var(--zf-text-soft)] hover:text-[var(--zf-accent-text)] transition-colors cursor-pointer whitespace-nowrap"
+              className="zf-view-all-btn inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--zf-surface)] hover:bg-[var(--zf-surface-2)] border border-[var(--zf-border)] hover:border-[var(--zf-gold)] text-xs font-bold text-[var(--zf-text-soft)] hover:text-[var(--zf-accent-text)] transition-colors cursor-pointer whitespace-nowrap"
             >
               {viewAllLabel}
               <ChevronRight className="w-3.5 h-3.5" />
@@ -203,7 +205,7 @@ function MovieRowSection({
         ref={scrollerRef}
         className="flex items-stretch gap-3.5 sm:gap-5 overflow-x-auto no-scrollbar pb-2 snap-x snap-mandatory"
       >
-        {movies.map((movie) => {
+        {movies.map((movie, idx) => {
           const cleanGenres = extractCanonicalGenres(movie.genres, allowedGenreMatchers);
           const subtitleGenres =
             cleanGenres.length > 0 ? cleanGenres.slice(0, 2) : movie.genres.slice(0, 2);
@@ -215,6 +217,7 @@ function MovieRowSection({
                 subtitleGenres={subtitleGenres}
                 badgeOverride={badgeFn ? badgeFn(movie) : undefined}
                 viewsCount={showViews ? views : undefined}
+                rankNumber={showTopRank ? idx + 1 : undefined}
                 compactMeta
               />
             </div>
@@ -1215,7 +1218,7 @@ function PublicStorefrontInner({
             aria-label="Film reprezentativ"
             onMouseEnter={() => setHeroPaused(true)}
             onMouseLeave={() => setHeroPaused(false)}
-            className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-white/10 bg-[#0b0b0b] min-h-[380px] sm:min-h-[430px] lg:min-h-[460px] flex items-end shadow-2xl shadow-black/60"
+            className="zf-hero-banner relative rounded-2xl sm:rounded-3xl overflow-hidden border border-white/10 bg-[#0b0b0b] min-h-[380px] sm:min-h-[430px] lg:min-h-[460px] flex items-end shadow-2xl shadow-black/60"
           >
             {(activeHeroMovie.backdropUrl || activeHeroMovie.posterUrl) && (
               (() => {
@@ -1277,9 +1280,19 @@ function PublicStorefrontInner({
                     Recomandat
                   </span>
                   {activeHeroMovie.rating > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/70 border border-amber-400/40 text-amber-400 font-mono tabular-nums">
-                      ★ {activeHeroMovie.rating.toFixed(1)}
-                    </span>
+                    <>
+                      <span className="zf-streamit-hide inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/70 border border-amber-400/40 text-amber-400 font-mono tabular-nums">
+                        ★ {activeHeroMovie.rating.toFixed(1)}
+                      </span>
+                      <span className="zf-streamit-only zf-streamit-imdb-chip">
+                        <span className="text-white font-mono tabular-nums text-xs">
+                          {activeHeroMovie.rating.toFixed(1)}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-[3px] bg-[#ecba12] text-black text-[10px] font-black tracking-tight leading-none">
+                          IMDb
+                        </span>
+                      </span>
+                    </>
                   )}
                   {activeHeroMovie.isDubbed ? (
                     <span className="px-2 py-0.5 rounded bg-indigo-600/85 text-white">DUB RO</span>
@@ -1302,7 +1315,7 @@ function PublicStorefrontInner({
                   )}
                 </div>
 
-                <h1 className="font-display text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white [text-wrap:balance] drop-shadow">
+                <h1 className="zf-hero-title font-display text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white [text-wrap:balance] drop-shadow">
                   {activeHeroMovie.title}
                 </h1>
 
@@ -1333,14 +1346,14 @@ function PublicStorefrontInner({
                 <div className="pt-1.5 flex items-center flex-wrap gap-3.5 sm:gap-4">
                   <Link
                     href={`/film/${encodeURIComponent(activeHeroMovie.slug)}`}
-                    className="inline-flex items-center gap-2 min-h-[44px] px-5 sm:px-6 py-2.5 sm:py-3 rounded-xl bg-[var(--zf-gold)] hover:bg-[var(--zf-gold-hover)] text-[var(--zf-gold-text)] text-xs sm:text-sm font-extrabold transition-colors shadow-xl"
+                    className="zf-hero-cta inline-flex items-center gap-2 min-h-[44px] px-5 sm:px-6 py-2.5 sm:py-3 rounded-xl bg-[var(--zf-gold)] hover:bg-[var(--zf-gold-hover)] text-[var(--zf-gold-text)] text-xs sm:text-sm font-extrabold transition-colors shadow-xl"
                   >
                     <Play className="w-4 h-4 fill-current" />
                     Vizionează acum
                   </Link>
                   <Link
                     href={`/film/${encodeURIComponent(activeHeroMovie.slug)}#despre`}
-                    className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 sm:py-3 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-sm border border-white/20 text-white text-xs sm:text-sm font-bold transition-colors"
+                    className="zf-hero-cta-secondary inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 sm:py-3 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-sm border border-white/20 text-white text-xs sm:text-sm font-bold transition-colors"
                   >
                     <Info className="w-4 h-4" />
                     Vezi detalii
@@ -1351,15 +1364,74 @@ function PublicStorefrontInner({
               {activeHeroMovie.posterUrl && (
                 <Link
                   href={`/film/${encodeURIComponent(activeHeroMovie.slug)}`}
-                  className="hidden md:block w-[132px] lg:w-[152px] shrink-0 rounded-xl overflow-hidden border border-white/25 shadow-2xl hover:scale-[1.03] transition-transform"
+                  className="zf-streamit-hide hidden md:block w-[132px] lg:w-[152px] shrink-0 rounded-xl overflow-hidden border border-white/25 shadow-2xl hover:scale-[1.03] transition-transform"
                 >
                   <PosterThumbnail src={activeHeroMovie.posterUrl} alt={activeHeroMovie.title} size="lg" />
                 </Link>
               )}
+
+              {/* Streamit-only bottom-right 16:9 thumbnail switcher strip */}
+              {featuredMovies.length > 1 && (
+                <div className="hidden md:block shrink-0">
+                  <div className="zf-streamit-only items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHeroIndex((idx) => (idx - 1 + featuredMovies.length) % featuredMovies.length)
+                    }
+                    aria-label="Slide anterior"
+                    className="w-7 h-7 rounded-full border border-white/30 bg-black/55 hover:bg-[#e50914] hover:border-[#e50914] text-white flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <div className="flex items-center gap-2">
+                    {featuredMovies.slice(0, 4).map((m, idx) => {
+                      const thumbUrl = m.backdropUrl || m.posterUrl;
+                      const isActive = idx === safeHeroIndex;
+                      return (
+                        <button
+                          key={`thumb-${m.id}`}
+                          type="button"
+                          onClick={() => setHeroIndex(idx)}
+                          aria-label={`Selectează ${m.title}`}
+                          className={`relative w-24 lg:w-28 aspect-video rounded-[4px] overflow-hidden border-2 transition-all cursor-pointer shrink-0 ${
+                            isActive
+                              ? 'border-white opacity-100 scale-[1.03]'
+                              : 'border-white/15 opacity-60 hover:opacity-90'
+                          }`}
+                        >
+                          {thumbUrl && (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={thumbUrl}
+                              alt={m.title}
+                              width={160}
+                              height={90}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHeroIndex((idx) => (idx + 1) % featuredMovies.length)}
+                    aria-label="Slide următor"
+                    className="w-7 h-7 rounded-full border border-white/30 bg-black/55 hover:bg-[#e50914] hover:border-[#e50914] text-white flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {featuredMovies.length > 1 && (
-              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1">
+              <div className="zf-streamit-hide zf-streamit-dots-keep-mobile absolute bottom-2 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1">
                 {featuredMovies.map((m, idx) => (
                   <button
                     key={m.id}
@@ -1481,6 +1553,7 @@ function PublicStorefrontInner({
               allowedGenreMatchers={allowedGenreMatchers}
               statsMap={statsMap}
               showViews
+              showTopRank
               onViewAll={() => jumpToCatalogWithSort('popularity')}
             />
             <MovieRowSection

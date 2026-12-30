@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { subscribeBrowserPush, unsubscribeBrowserPush } from '@/lib/pushClient';
 import { useChatActivity } from '@/lib/useChatActivity';
+import { StreamitScrollTop } from './StreamitScrollTop';
 import { useUserAuth } from './UserAuthProvider';
 
 export type BottomNavTab =
@@ -68,7 +69,7 @@ interface SiteHeaderProps {
 function BrandMark({ compact = false }: { compact?: boolean }) {
   return (
     <span className="inline-flex items-center gap-1.5 sm:gap-2 font-display text-base sm:text-xl font-extrabold tracking-tight shrink-0">
-      <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#12141b] border border-[#f5b800]/60 text-[#f5b800] text-sm font-black shadow-sm shrink-0">
+      <span className="zf-brand-badge inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#12141b] border border-[#f5b800]/60 text-[#f5b800] text-sm font-black shadow-sm shrink-0">
         Z
       </span>
       <span className="whitespace-nowrap">
@@ -226,7 +227,7 @@ export function SiteHeader({
     : '';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[var(--zf-border)] bg-[var(--zf-header-bg)] backdrop-blur-md">
+    <header className="zf-site-header sticky top-0 z-40 border-b border-[var(--zf-border)] bg-[var(--zf-header-bg)] backdrop-blur-md">
       <div className="max-w-[1280px] mx-auto h-14 sm:h-16 px-3 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-3">
         {onResetHome ? (
           <Link
@@ -292,7 +293,7 @@ export function SiteHeader({
           </Link>
           <Link
             href="/premium"
-            className={`inline-flex items-center gap-1 transition-colors hover:text-[#f5b800] ${
+            className={`zf-nav-premium-pill inline-flex items-center gap-1 transition-colors hover:text-[#f5b800] ${
               activeNav === 'premium' ? 'text-[#f5b800] font-semibold' : ''
             }`}
           >
@@ -761,7 +762,7 @@ export function SiteFooter() {
   };
 
   return (
-    <footer className="border-t border-[var(--zf-border)] bg-[var(--zf-surface)] mt-14 pb-24 lg:pb-10 pt-10">
+    <footer className="zf-site-footer border-t border-[var(--zf-border)] bg-[var(--zf-surface)] mt-14 pb-24 lg:pb-10 pt-10">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 space-y-8">
         {/* Discreet Share & Push Strip (replaces intrusive entry popup) */}
         <div className="rounded-2xl border border-[var(--zf-border)] bg-[var(--zf-surface-2)]/60 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -921,6 +922,7 @@ export function SiteFooter() {
           <p>Filme & seriale online · Player HLS rapid</p>
         </div>
       </div>
+      <StreamitScrollTop />
     </footer>
   );
 }

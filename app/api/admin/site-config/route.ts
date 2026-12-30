@@ -41,6 +41,7 @@ export async function POST(req: NextRequest) {
   if (body.defaultTheme !== undefined) {
     if (
       body.defaultTheme !== 'netflix' &&
+      body.defaultTheme !== 'streamit' &&
       body.defaultTheme !== 'dark' &&
       body.defaultTheme !== 'light'
     ) {
@@ -65,11 +66,13 @@ export async function POST(req: NextRequest) {
     const parts: string[] = [];
     if (patch.defaultTheme !== undefined) {
       const label =
-        config.defaultTheme === 'netflix'
-          ? 'Netflix'
-          : config.defaultTheme === 'light'
-            ? 'Luminos'
-            : 'ZonaFilme';
+        config.defaultTheme === 'streamit'
+          ? 'Streamit'
+          : config.defaultTheme === 'netflix'
+            ? 'Netflix'
+            : config.defaultTheme === 'light'
+              ? 'Luminos'
+              : 'ZonaFilme';
       parts.push(`Tema prestabilită: ${label}`);
     }
     if (patch.autoPushOnNewMovie !== undefined) {

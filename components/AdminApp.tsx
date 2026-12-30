@@ -317,6 +317,7 @@ function AdminAppInner() {
                 if (active && d?.config) {
                   if (
                     d.config.defaultTheme === 'netflix' ||
+                    d.config.defaultTheme === 'streamit' ||
                     d.config.defaultTheme === 'dark' ||
                     d.config.defaultTheme === 'light'
                   ) {
@@ -769,6 +770,7 @@ function AdminAppInner() {
         if (data.config) {
           if (
             data.config.defaultTheme === 'netflix' ||
+            data.config.defaultTheme === 'streamit' ||
             data.config.defaultTheme === 'dark' ||
             data.config.defaultTheme === 'light'
           ) {
@@ -1485,9 +1487,10 @@ function AdminAppInner() {
                   <Palette className="w-3 h-3 text-[#e50914]" />
                   Temă site (global)
                 </p>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-2 gap-1.5">
                   {([
                     { id: 'netflix', label: 'Netflix', dot: 'bg-[#e50914]' },
+                    { id: 'streamit', label: 'Streamit', dot: 'bg-[#e50914] ring-2 ring-[#ecba12]' },
                     { id: 'dark', label: 'Zona', dot: 'bg-[#f5b800]' },
                     { id: 'light', label: 'Luminos', dot: 'bg-white border border-zinc-400' },
                   ] as const).map((opt) => {

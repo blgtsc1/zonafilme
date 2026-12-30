@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans, Roboto } from 'next/font/google';
 import { AnalyticsTracker } from '@/components/AnalyticsTracker';
 import { AnnouncementBanner } from '@/components/AnnouncementBanner';
 import { PushOptInPrompt } from '@/components/PushOptInPrompt';
@@ -27,6 +27,13 @@ const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin', 'latin-ext'],
   weight: ['400', '500', '700'],
   variable: '--font-jetbrains-mono',
+  display: 'swap',
+});
+
+const roboto = Roboto({
+  subsets: ['latin', 'latin-ext'],
+  weight: ['400', '500', '700', '900'],
+  variable: '--font-roboto',
   display: 'swap',
 });
 
@@ -152,7 +159,7 @@ const ENTITY_GRAPH_JSON_LD = {
   ],
 };
 
-function buildThemeInitScript(theme: 'netflix' | 'dark' | 'light'): string {
+function buildThemeInitScript(theme: 'netflix' | 'streamit' | 'dark' | 'light'): string {
   const cls = theme === 'light' ? 'light' : 'dark';
   const rm = theme === 'light' ? 'dark' : 'light';
   return `(function(){try{var r=document.documentElement;r.classList.remove('${rm}');r.classList.add('${cls}');r.dataset.theme='${theme}';localStorage.setItem('zf_theme','${theme}');}catch(e){}})();`;
@@ -163,7 +170,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const initialAnnouncements = listActiveAnnouncements();
   const htmlClass = defaultTheme === 'light' ? 'light' : 'dark';
   const themeScript = buildThemeInitScript(defaultTheme);
-  const fontVars = `${dmSans.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`;
+  const fontVars = `${dmSans.variable} ${plusJakarta.variable} ${jetbrainsMono.variable} ${roboto.variable}`;
   return (
     <html
       lang="ro"

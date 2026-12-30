@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveDataDir } from '@/lib/dataDir';
 
-export type ServerSiteTheme = 'netflix' | 'dark' | 'light';
+export type ServerSiteTheme = 'netflix' | 'streamit' | 'dark' | 'light';
 
 export interface SiteConfig {
   defaultTheme: ServerSiteTheme;
@@ -21,7 +21,7 @@ function getConfigPath(): string {
 }
 
 function normalizeTheme(val: unknown): ServerSiteTheme {
-  if (val === 'dark' || val === 'light' || val === 'netflix') return val;
+  if (val === 'streamit' || val === 'dark' || val === 'light' || val === 'netflix') return val;
   return 'netflix';
 }
 

@@ -7,7 +7,7 @@ const HISTORY_KEY = 'zf_history';
 const PROGRESS_KEY = 'zf_watch_progress_v1';
 const COMMENTER_KEY = 'zf_commenter';
 
-export type SiteTheme = 'dark' | 'netflix' | 'light';
+export type SiteTheme = 'dark' | 'netflix' | 'streamit' | 'light';
 export const THEME_CHANGE_EVENT = 'zf:theme-change';
 export const LIBRARY_CHANGED_EVENT = 'zf:library-changed';
 export const LIBRARY_SYNCED_EVENT = 'zf:library-synced';
@@ -55,11 +55,11 @@ export function getStoredTheme(): SiteTheme {
   if (typeof window === 'undefined') return 'netflix';
   try {
     const domTheme = document.documentElement?.dataset?.theme;
-    if (domTheme === 'light' || domTheme === 'netflix' || domTheme === 'dark') {
+    if (domTheme === 'light' || domTheme === 'netflix' || domTheme === 'streamit' || domTheme === 'dark') {
       return domTheme;
     }
     const val = localStorage.getItem(THEME_KEY);
-    if (val === 'light' || val === 'netflix' || val === 'dark') return val;
+    if (val === 'light' || val === 'netflix' || val === 'streamit' || val === 'dark') return val;
     return 'netflix';
   } catch {
     return 'netflix';
