@@ -1,47 +1,24 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { preconnect, prefetchDNS } from 'react-dom';
+import { preconnect } from 'react-dom';
 import { MovieSlugTracker } from '@/components/AnalyticsTracker';
 import { FilmPageClient } from '@/components/FilmPageClient';
 import { getAllMovieStats } from '@/lib/communityStore';
 import { genreToSlug } from '@/lib/genreSlug';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
-import { detectWatchSourceType, extractSafeOrigin } from '@/lib/mediaUrl';
-import { isEroticMovie, type Movie } from '@/lib/movieTypes';
+import { extractSafeOrigin } from '@/lib/mediaUrl';
+import { isEroticMovie } from '@/lib/movieTypes';
 import {
   fetchPublicCatalogServer,
   type PublicMovieRecord,
   SITE_URL,
+  toPublicClientMovie,
 } from '@/lib/serverCatalog';
 
 export const dynamic = 'force-dynamic';
 
 interface FilmPageProps {
   params: Promise<{ slug: string }>;
-}
-
-function toClientMovie(record: PublicMovieRecord): Movie {
-  return {
-    id: record.id,
-    title: record.title,
-    slug: record.slug,
-    year: record.year,
-    genres: record.genres,
-    duration: record.duration,
-    description: record.description,
-    cast: record.cast,
-    posterUrl: record.posterUrl,
-    trailerUrl: record.trailerUrl,
-    watchUrl: isEroticMovie(record) ? '' : record.watchUrl || '',
-    rating: record.rating,
-    status: 'publicat',
-    tmdbId: record.tmdbId,
-    createdBy: '',
-    createdAt: null,
-    updatedAt: null,
-    backdropUrl: record.backdropUrl || '',
-    hasSubtitle: Boolean(record.hasSubtitle),
-  };
 }
 
 async function resolveMovieBySlug(rawSlug: string) {
@@ -169,16 +146,9 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
 
   const isAdult = isEroticMovie(movie);
 
-  // Warm DNS/TCP/TLS connections to video and poster origins during HTML streaming
-  // Skip preconnecting the video origin for 18+ movies so anonymous HTML never exposes stream hosts
-  const watchOrigin = isAdult ? null : extractSafeOrigin(movie.watchUrl);
-  const watchType = isAdult ? 'none' : detectWatchSourceType(movie.watchUrl);
-  if (watchOrigin && (watchType === 'hls' || watchType === 'video' || watchType === 'embed')) {
-    prefetchDNS(watchOrigin);
-    preconnect(watchOrigin, { crossOrigin: 'anonymous' });
-  }
+  // Warm connection only to poster origin; never leak upstream video hosts in SSR HTML
   const posterOrigin = extractSafeOrigin(movie.posterUrl);
-  if (posterOrigin && posterOrigin !== watchOrigin) {
+  if (posterOrigin) {
     preconnect(posterOrigin);
   }
 
@@ -300,8 +270,8 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <FilmPageClient
-        initialMovie={toClientMovie(movie)}
-        initialCatalog={similarMovies.map(toClientMovie)}
+        initialMovie={toPublicClientMovie(movie)}
+        initialCatalog={similarMovies.map(toPublicClientMovie)}
         initialLiveStats={getLiveStatsSnapshot()}
       />
     </>

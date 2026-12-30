@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Clock,
   Layers,
+  Loader2,
   Play,
   Share2,
   Star,
@@ -17,7 +18,11 @@ import {
 } from 'lucide-react';
 import { sendLiveStatsAction, sendLiveStatsBeacon } from '@/lib/liveStatsClient';
 import type { LiveStatsSnapshot } from '@/lib/liveStatsTypes';
-import { detectWatchSourceType, extractYouTubeEmbedUrl } from '@/lib/mediaUrl';
+import {
+  detectWatchSourceType,
+  extractYouTubeEmbedUrl,
+  type WatchSourceType,
+} from '@/lib/mediaUrl';
 import {
   formatSeasonEpisodeCode,
   getEpisodeSubtitleSlug,
@@ -118,6 +123,14 @@ export function SeriesDetailClient({
   const [progressReady, setProgressReady] = useState<boolean>(false);
   const [externalSubtitle, setExternalSubtitle] = useState<SubtitlePublicInfo | null>(null);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [sourceNonce, setSourceNonce] = useState(0);
+  const [episodeSourceState, setEpisodeSourceState] = useState<{
+    epId: string;
+    url: string;
+    sourceType: WatchSourceType;
+    loading: boolean;
+    error: string | null;
+  }>({ epId: '', url: '', sourceType: 'none', loading: false, error: null });
 
   const activeEpisodeIndex = useMemo(
     () => series.episodes.findIndex((ep) => ep.id === activeEpisodeId),
@@ -338,7 +351,88 @@ export function SeriesDetailClient({
     }
   };
 
-  const watchSourceType = activeEpisode ? detectWatchSourceType(activeEpisode.watchUrl) : 'none';
+  // Resolve short-lived encrypted stream URL for the active episode
+  useEffect(() => {
+    if (!activeEpisode) return;
+    if (activeEpisode.watchUrl.trim()) return;
+    if (activeEpisode.hasWatchStream === false) return;
+
+    let active = true;
+    const epId = activeEpisode.id;
+    const timerId = window.setTimeout(() => {
+      if (!active) return;
+      setEpisodeSourceState({
+        epId,
+        url: '',
+        sourceType: 'none',
+        loading: true,
+        error: null,
+      });
+      void (async () => {
+        try {
+          const res = await fetch(
+            `/api/movies/watch-source?kind=series&slug=${encodeURIComponent(series.slug)}&ep=${encodeURIComponent(epId)}`,
+            { cache: 'no-store' }
+          );
+          const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; watchUrl?: string; sourceType?: WatchSourceType; error?: string }
+            | null;
+          if (!active) return;
+          if (!res.ok || !data?.watchUrl) {
+            setEpisodeSourceState({
+              epId,
+              url: '',
+              sourceType: 'none',
+              loading: false,
+              error: data?.error || 'Nu s-a putut încărca sursa episodului.',
+            });
+            return;
+          }
+          const resolvedUrl = data.watchUrl.trim();
+          const resolvedType = data.sourceType || detectWatchSourceType(resolvedUrl);
+          setEpisodeSourceState({
+            epId,
+            url: resolvedUrl,
+            sourceType: resolvedType,
+            loading: false,
+            error: null,
+          });
+        } catch {
+          if (!active) return;
+          setEpisodeSourceState({
+            epId,
+            url: '',
+            sourceType: 'none',
+            loading: false,
+            error: 'Eroare de rețea la pregătirea episodului.',
+          });
+        }
+      })();
+    }, 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timerId);
+    };
+  }, [activeEpisode, series.slug, sourceNonce]);
+
+  const effectiveEpisodeUrl = activeEpisode
+    ? activeEpisode.watchUrl.trim() ||
+      (episodeSourceState.epId === activeEpisode.id ? episodeSourceState.url.trim() : '')
+    : '';
+  const isEpisodeSourceLoading = Boolean(
+    activeEpisode &&
+      !activeEpisode.watchUrl.trim() &&
+      activeEpisode.hasWatchStream !== false &&
+      (episodeSourceState.epId !== activeEpisode.id || episodeSourceState.loading)
+  );
+  const watchSourceType: WatchSourceType = activeEpisode
+    ? effectiveEpisodeUrl
+      ? episodeSourceState.epId === activeEpisode.id && episodeSourceState.sourceType !== 'none'
+        ? episodeSourceState.sourceType
+        : detectWatchSourceType(effectiveEpisodeUrl)
+      : activeEpisode.watchSourceType || 'none'
+    : 'none';
   const youtubeTrailerEmbed = extractYouTubeEmbedUrl(series.trailerUrl);
   const currentEpisodeCode = activeEpisode
     ? formatSeasonEpisodeCode(activeEpisode.seasonNumber, activeEpisode.episodeNumber)
@@ -380,13 +474,21 @@ export function SeriesDetailClient({
               </div>
             )}
 
-            {activeTab === 'watch' &&
+            {activeTab === 'watch' && activeEpisode && isEpisodeSourceLoading ? (
+              <div className="w-full aspect-video bg-[#0B0D13] border border-[var(--zf-border)] rounded-2xl overflow-hidden flex flex-col items-center justify-center gap-3 text-center p-6 shadow-2xl">
+                <Loader2 className="w-8 h-8 text-[#f5b800] animate-spin" />
+                <p className="text-sm font-medium text-zinc-200">
+                  Se pregătește episodul {currentEpisodeCode}...
+                </p>
+              </div>
+            ) : activeTab === 'watch' &&
             activeEpisode &&
+            effectiveEpisodeUrl &&
             (watchSourceType === 'hls' || watchSourceType === 'video') ? (
               <div className="border border-[var(--zf-border)] rounded-2xl overflow-hidden bg-black shadow-2xl">
                 <HlsVideoPlayer
-                  key={`${activeEpisode.id}:${activeEpisode.watchUrl}`}
-                  src={activeEpisode.watchUrl}
+                  key={`${activeEpisode.id}:${effectiveEpisodeUrl}`}
+                  src={effectiveEpisodeUrl}
                   poster={series.posterUrl}
                   backdrop={series.backdropUrl}
                   title={`${series.title} ${currentEpisodeCode}`}
@@ -397,6 +499,7 @@ export function SeriesDetailClient({
                   onProgressUpdate={handleProgressUpdate}
                   onPlaybackStart={handlePlaybackStart}
                   onPlaybackStateChange={handlePlaybackStateChange}
+                  onReloadRequest={() => setSourceNonce((n) => n + 1)}
                 />
               </div>
             ) : (
@@ -409,20 +512,26 @@ export function SeriesDetailClient({
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen
                   />
-                ) : activeTab === 'watch' && activeEpisode && watchSourceType === 'embed' ? (
+                ) : activeTab === 'watch' &&
+                  activeEpisode &&
+                  effectiveEpisodeUrl &&
+                  watchSourceType === 'embed' ? (
                   <iframe
                     key={activeEpisode.id}
-                    src={activeEpisode.watchUrl}
+                    src={effectiveEpisodeUrl}
                     title={`${series.title} ${currentEpisodeCode}`}
                     className="w-full h-full border-0"
                     allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                     allowFullScreen
                     referrerPolicy="no-referrer"
                   />
-                ) : activeTab === 'watch' && activeEpisode && watchSourceType === 'youtube' ? (
+                ) : activeTab === 'watch' &&
+                  activeEpisode &&
+                  effectiveEpisodeUrl &&
+                  watchSourceType === 'youtube' ? (
                   <iframe
                     key={activeEpisode.id}
-                    src={extractYouTubeEmbedUrl(activeEpisode.watchUrl) || activeEpisode.watchUrl}
+                    src={extractYouTubeEmbedUrl(effectiveEpisodeUrl) || effectiveEpisodeUrl}
                     title={`${series.title} ${currentEpisodeCode}`}
                     className="w-full h-full border-0"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -432,10 +541,14 @@ export function SeriesDetailClient({
                   <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-2">
                     <Tv className="w-10 h-10 text-zinc-500" />
                     <p className="font-display font-bold text-zinc-100">
-                      Momentan nu există episoade adăugate
+                      {episodeSourceState.epId === activeEpisode?.id && episodeSourceState.error
+                        ? episodeSourceState.error
+                        : 'Momentan nu există episoade adăugate'}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Episoadele pentru acest serial vor fi disponibile în curând.
+                      {episodeSourceState.epId === activeEpisode?.id && episodeSourceState.error
+                        ? 'Reîncearcă peste câteva momente sau alege alt episod.'
+                        : 'Episoadele pentru acest serial vor fi disponibile în curând.'}
                     </p>
                   </div>
                 )}

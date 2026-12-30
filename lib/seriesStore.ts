@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { resolveDataDir } from './dataDir';
+import { detectWatchSourceType } from './mediaUrl';
 import {
   slugifySeriesTitle,
   sortEpisodes,
@@ -11,6 +12,7 @@ import {
   type SeriesRecord,
   type SeriesStatus,
 } from './seriesTypes';
+import { extractPrimaryWatchUrl } from './streamToken';
 
 interface SeriesStoreData {
   version: 1;
@@ -442,4 +444,21 @@ export function deleteEpisode(seriesId: string, episodeId: string): SeriesRecord
   rt.data.items[idx] = updated;
   flush(rt);
   return cloneSeries(updated);
+}
+
+export function toPublicSeriesRecord(series: SeriesRecord): SeriesRecord {
+  return {
+    ...series,
+    genres: [...series.genres],
+    episodes: series.episodes.map((ep) => {
+      const primaryUrl = extractPrimaryWatchUrl(ep.watchUrl || '');
+      const sourceType = detectWatchSourceType(primaryUrl);
+      return {
+        ...ep,
+        watchUrl: '',
+        hasWatchStream: Boolean(primaryUrl) && sourceType !== 'none',
+        watchSourceType: sourceType,
+      };
+    }),
+  };
 }

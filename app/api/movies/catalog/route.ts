@@ -1,45 +1,86 @@
-import { NextResponse } from 'next/server';
-import { isEroticMovie, type Movie } from '@/lib/movieTypes';
-import { fetchPublicCatalogServer, type PublicMovieRecord } from '@/lib/serverCatalog';
+import { NextRequest, NextResponse } from 'next/server';
+import { detectWatchSourceType } from '@/lib/mediaUrl';
+import { isEroticMovie } from '@/lib/movieTypes';
+import { extractClientIp } from '@/lib/serverAuth';
+import {
+  fetchPublicCatalogServer,
+  SITE_URL,
+  toPublicClientMovie,
+} from '@/lib/serverCatalog';
+import {
+  buildTokenizedProxyPath,
+  extractPrimaryWatchUrl,
+  getAllowedCorsOrigin,
+  ipSubnetKey,
+  isKnownTvOrConsoleClient,
+  sealStreamToken,
+} from '@/lib/streamToken';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function toClientMovie(record: PublicMovieRecord): Movie {
-  return {
-    id: record.id,
-    title: record.title,
-    slug: record.slug,
-    year: record.year,
-    genres: record.genres,
-    duration: record.duration,
-    description: record.description,
-    cast: record.cast,
-    posterUrl: record.posterUrl,
-    trailerUrl: record.trailerUrl,
-    watchUrl: isEroticMovie(record) ? '' : record.watchUrl || '',
-    rating: record.rating,
-    status: 'publicat',
-    tmdbId: record.tmdbId,
-    createdBy: '',
-    createdAt: null,
-    updatedAt: null,
-    backdropUrl: record.backdropUrl || '',
-    hasSubtitle: Boolean(record.hasSubtitle),
-    country: record.country || '',
-    audioLanguage: record.audioLanguage || 'Engleză',
-    quality: record.quality || 'Full HD',
-    isDubbed: Boolean(record.isDubbed),
-    releaseDate: record.releaseDate || '',
-    createdAtIso: record.createdAtIso || '',
-    updatedAtIso: record.updatedAtIso || '',
-  };
+const APP_TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
+
+function applyCatalogCors(headers: Headers, req: NextRequest): void {
+  headers.set('Vary', 'User-Agent, Origin');
+  const allowedOrigin = getAllowedCorsOrigin(req);
+  if (allowedOrigin) {
+    headers.set('Access-Control-Allow-Origin', allowedOrigin);
+    headers.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept, Range');
+  }
 }
 
-export async function GET() {
+export async function OPTIONS(req: NextRequest) {
+  const headers = new Headers();
+  applyCatalogCors(headers, req);
+  return new NextResponse(null, { status: 204, headers });
+}
+
+export async function GET(req: NextRequest) {
   const { movies } = await fetchPublicCatalogServer();
-  return NextResponse.json(
-    { movies: movies.map(toClientMovie) },
-    { headers: { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=300' } }
-  );
+  const isApp = isKnownTvOrConsoleClient(req);
+  const headers = new Headers();
+  applyCatalogCors(headers, req);
+
+  if (!isApp) {
+    headers.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return NextResponse.json({ movies: movies.map(toPublicClientMovie) }, { headers });
+  }
+
+  const clientIp = extractClientIp(req);
+  const ipKey = ipSubnetKey(clientIp);
+  const exp = Date.now() + APP_TOKEN_TTL_MS;
+
+  const appMovies = movies.map((record) => {
+    const base = toPublicClientMovie(record);
+    if (isEroticMovie(record)) return base;
+
+    const primaryUrl = extractPrimaryWatchUrl(record.watchUrl || '');
+    if (!primaryUrl) return base;
+
+    const sourceType = detectWatchSourceType(primaryUrl);
+    if (sourceType === 'hls' || sourceType === 'video') {
+      const token = sealStreamToken({
+        k: 'm',
+        slug: record.slug,
+        ip: ipKey,
+        exp,
+        app: 1,
+      });
+      const ext = sourceType === 'video' ? '.mp4' : '.m3u8';
+      return {
+        ...base,
+        watchUrl: `${SITE_URL}${buildTokenizedProxyPath(token, ext)}`,
+      };
+    }
+
+    return {
+      ...base,
+      watchUrl: primaryUrl,
+    };
+  });
+
+  headers.set('Cache-Control', 'private, no-store');
+  return NextResponse.json({ movies: appMovies }, { headers });
 }

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { SeriesCatalogClient } from '@/components/SeriesCatalogClient';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
-import { listPublishedSeries } from '@/lib/seriesStore';
+import { listPublishedSeries, toPublicSeriesRecord } from '@/lib/seriesStore';
 import { SITE_URL } from '@/lib/serverCatalog';
 
 export const dynamic = 'force-dynamic';
@@ -23,7 +23,7 @@ export const metadata: Metadata = {
 };
 
 export default function SerialePage() {
-  const initialSeries = listPublishedSeries();
+  const initialSeries = listPublishedSeries().map(toPublicSeriesRecord);
   const initialLiveStats = getLiveStatsSnapshot();
 
   return (

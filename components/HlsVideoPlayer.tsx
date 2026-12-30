@@ -38,6 +38,7 @@ interface HlsVideoPlayerProps {
   onPlaybackStart?: () => void;
   onPlaybackStateChange?: (playing: boolean) => void;
   onDurationDetected?: (durationSeconds: number) => void;
+  onReloadRequest?: () => void;
 }
 
 interface VttCue {
@@ -136,8 +137,14 @@ function formatTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function isTokenizedProxyUrl(rawUrl: string): boolean {
+  return rawUrl.startsWith('/api/hls-proxy?');
+}
+
 function shouldStartWithProxy(rawUrl: string, sourceType: 'hls' | 'video'): boolean {
   if (sourceType !== 'hls' || !rawUrl) return false;
+  // Already a same-origin encrypted stream token URL — never double-wrap
+  if (isTokenizedProxyUrl(rawUrl)) return false;
   try {
     const host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
     // Hosts known to send locked CORS (Access-Control-Allow-Origin: https://sitefilme.com)
@@ -166,6 +173,7 @@ export function HlsVideoPlayer({
   onPlaybackStart,
   onPlaybackStateChange,
   onDurationDetected,
+  onReloadRequest,
 }: HlsVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -367,9 +375,12 @@ export function HlsVideoPlayer({
     triedDirectRef.current = false;
   }, [src, sourceType]);
 
-  const effectiveSrc = useProxy
-    ? `/api/hls-proxy?url=${encodeURIComponent(src)}`
-    : src;
+  const tokenizedSource = isTokenizedProxyUrl(src);
+  const effectiveSrc = tokenizedSource
+    ? src
+    : useProxy
+      ? `/api/hls-proxy?url=${encodeURIComponent(src)}`
+      : src;
 
   // Wait briefly for client localStorage resume position before loading segment 0 so we don't
   // waste megabytes fetching 00:00 when the viewer is resuming at e.g. 02:04.
@@ -400,7 +411,8 @@ export function HlsVideoPlayer({
 
     const diagnoseProxyFailure = async () => {
       try {
-        const res = await fetch(`/api/hls-proxy?url=${encodeURIComponent(src)}`, {
+        const probeUrl = tokenizedSource ? src : `/api/hls-proxy?url=${encodeURIComponent(src)}`;
+        const res = await fetch(probeUrl, {
           cache: 'no-store',
         });
         if (!res.ok) {
@@ -411,7 +423,11 @@ export function HlsVideoPlayer({
           } | null;
           if (!destroyed && data?.error) {
             setErrorMessage(data.error);
-            if (data.restrictedOrigin || data.isCloudflare) {
+            if (res.status === 403) {
+              setErrorHint(
+                'Sesiunea de redare a expirat sau a fost blocată. Apasă „Reîncearcă” sau reîncarcă pagina pentru un link nou.'
+              );
+            } else if (data.restrictedOrigin || data.isCloudflare) {
               setErrorHint(
                 'Acest link nu poate fi redat pe alt site deoarece este protejat anti-hotlink. Folosește un link .m3u8 propriu/public, un fișier .mp4 sau un link de tip embed (iframe) al serverului.'
               );
@@ -439,11 +455,11 @@ export function HlsVideoPlayer({
 
     const handleNativeError = () => {
       if (destroyed || isResettingRef.current) return;
-      if (!useProxy && !triedProxyRef.current) {
+      if (!tokenizedSource && !useProxy && !triedProxyRef.current) {
         setUseProxy(true);
         return;
       }
-      if (useProxy && !triedDirectRef.current) {
+      if (!tokenizedSource && useProxy && !triedDirectRef.current) {
         setUseProxy(false);
         return;
       }
@@ -595,14 +611,14 @@ export function HlsVideoPlayer({
             return;
           }
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            if (!useProxy && !triedProxyRef.current) {
+            if (!tokenizedSource && !useProxy && !triedProxyRef.current) {
               // Direct failed (e.g. locked CORS) — silently switch to server-side proxy
               hls?.destroy();
               hlsRef.current = null;
               setUseProxy(true);
               return;
             }
-            if (useProxy && !triedDirectRef.current) {
+            if (!tokenizedSource && useProxy && !triedDirectRef.current) {
               // Proxy failed (e.g. CDN HTTP 403 blocking VPS IP) — silently fall back to direct
               hls?.destroy();
               hlsRef.current = null;
@@ -667,7 +683,7 @@ export function HlsVideoPlayer({
       video.load();
       isResettingRef.current = false;
     };
-  }, [src, effectiveSrc, sourceType, useProxy, setUseProxy, reloadNonce, initialTimeReady, startPosForSource]);
+  }, [src, effectiveSrc, sourceType, tokenizedSource, useProxy, setUseProxy, reloadNonce, initialTimeReady, startPosForSource]);
 
   useEffect(() => {
     controlsVisibleRef.current = showControls || !isPlaying;
@@ -1082,7 +1098,14 @@ export function HlsVideoPlayer({
     triedDirectRef.current = false;
     setErrorMessage(null);
     setErrorHint(null);
-    setUseProxy((prev) => !prev);
+    if (tokenizedSource && onReloadRequest) {
+      setIsBuffering(true);
+      onReloadRequest();
+      return;
+    }
+    if (!tokenizedSource) {
+      setUseProxy((prev) => !prev);
+    }
     setIsBuffering(true);
     setReloadNonce((n) => n + 1);
   };

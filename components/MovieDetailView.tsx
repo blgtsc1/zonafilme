@@ -28,6 +28,7 @@ import {
   detectWatchSourceType,
   extractYouTubeEmbedUrl,
   isSafeExternalUrl,
+  type WatchSourceType,
 } from '@/lib/mediaUrl';
 import { formatDisplayTitle, genreToSlug } from '@/lib/genreSlug';
 import {
@@ -71,65 +72,89 @@ export function MovieDetailView({
 }: MovieDetailViewProps) {
   const isAdultMovie = useMemo(() => isEroticMovie(movie), [movie]);
   const { user, loading: authLoading, openAuthModal, getIdToken } = useUserAuth();
-  const [unlockedWatchState, setUnlockedWatchState] = useState<{
+  const [tokenNonce, setTokenNonce] = useState(0);
+  const [resolvedWatchState, setResolvedWatchState] = useState<{
     slug: string;
     url: string;
+    sourceType: WatchSourceType;
     loading: boolean;
     error: string | null;
-  }>({ slug: '', url: '', loading: false, error: null });
+  }>({ slug: '', url: '', sourceType: 'none', loading: false, error: null });
+
+  const hasPotentialStream =
+    Boolean(movie.watchUrl.trim()) || movie.hasWatchStream !== false;
 
   useEffect(() => {
-    if (!isAdultMovie || !user || movie.watchUrl.trim()) return;
+    if (movie.watchUrl.trim() || !hasPotentialStream) return;
+    if (isAdultMovie && (authLoading || !user)) return;
+
     let active = true;
     const timerId = window.setTimeout(() => {
       if (!active) return;
-      setUnlockedWatchState({ slug: movie.slug, url: '', loading: true, error: null });
+      setResolvedWatchState({
+        slug: movie.slug,
+        url: '',
+        sourceType: 'none',
+        loading: true,
+        error: null,
+      });
       void (async () => {
         try {
-          const token = await getIdToken();
-          if (!active) return;
-          if (!token) {
-            setUnlockedWatchState({
-              slug: movie.slug,
-              url: '',
-              loading: false,
-              error: 'Autentifică-te din nou pentru a debloca redarea.',
-            });
-            return;
+          const headers: HeadersInit = {};
+          if (isAdultMovie) {
+            const token = await getIdToken();
+            if (!active) return;
+            if (!token) {
+              setResolvedWatchState({
+                slug: movie.slug,
+                url: '',
+                sourceType: 'none',
+                loading: false,
+                error: 'Autentifică-te din nou pentru a debloca redarea.',
+              });
+              return;
+            }
+            headers.Authorization = `Bearer ${token}`;
           }
+
           const res = await fetch(
             `/api/movies/watch-source?slug=${encodeURIComponent(movie.slug)}`,
             {
-              headers: { Authorization: `Bearer ${token}` },
+              headers,
               cache: 'no-store',
             }
           );
           const data = (await res.json().catch(() => null)) as
-            | { ok?: boolean; watchUrl?: string; error?: string }
+            | { ok?: boolean; watchUrl?: string; sourceType?: WatchSourceType; error?: string }
             | null;
           if (!active) return;
           if (!res.ok || !data?.watchUrl) {
-            setUnlockedWatchState({
+            setResolvedWatchState({
               slug: movie.slug,
               url: '',
+              sourceType: 'none',
               loading: false,
               error: data?.error || 'Nu s-a putut încărca sursa video.',
             });
             return;
           }
-          setUnlockedWatchState({
+          const resolvedUrl = data.watchUrl.trim();
+          const resolvedType = data.sourceType || detectWatchSourceType(resolvedUrl);
+          setResolvedWatchState({
             slug: movie.slug,
-            url: data.watchUrl.trim(),
+            url: resolvedUrl,
+            sourceType: resolvedType,
             loading: false,
             error: null,
           });
         } catch {
           if (!active) return;
-          setUnlockedWatchState({
+          setResolvedWatchState({
             slug: movie.slug,
             url: '',
+            sourceType: 'none',
             loading: false,
-            error: 'Eroare de rețea la deblocarea redării.',
+            error: 'Eroare de rețea la pregătirea redării.',
           });
         }
       })();
@@ -139,33 +164,39 @@ export function MovieDetailView({
       active = false;
       window.clearTimeout(timerId);
     };
-  }, [getIdToken, isAdultMovie, movie.slug, movie.watchUrl, user]);
+  }, [authLoading, getIdToken, hasPotentialStream, isAdultMovie, movie.slug, movie.watchUrl, tokenNonce, user]);
 
   const effectiveWatchUrl = useMemo(() => {
-    if (!isAdultMovie) return movie.watchUrl.trim();
-    if (!user) return '';
+    if (isAdultMovie && !user) return '';
     if (movie.watchUrl.trim()) return movie.watchUrl.trim();
-    return unlockedWatchState.slug === movie.slug ? unlockedWatchState.url.trim() : '';
-  }, [isAdultMovie, movie.slug, movie.watchUrl, unlockedWatchState, user]);
+    return resolvedWatchState.slug === movie.slug ? resolvedWatchState.url.trim() : '';
+  }, [isAdultMovie, movie.slug, movie.watchUrl, resolvedWatchState, user]);
 
-  const isUnlockingAdultSource =
-    isAdultMovie &&
+  const isLoadingWatchSource =
     !movie.watchUrl.trim() &&
-    (authLoading ||
-      (Boolean(user) &&
-        (unlockedWatchState.slug !== movie.slug || unlockedWatchState.loading)));
+    hasPotentialStream &&
+    (isAdultMovie
+      ? authLoading ||
+        (Boolean(user) &&
+          (resolvedWatchState.slug !== movie.slug || resolvedWatchState.loading))
+      : resolvedWatchState.slug !== movie.slug || resolvedWatchState.loading);
 
-  const adultUnlockError =
-    isAdultMovie && user && unlockedWatchState.slug === movie.slug
-      ? unlockedWatchState.error
+  const watchUnlockError =
+    resolvedWatchState.slug === movie.slug && (!isAdultMovie || Boolean(user))
+      ? resolvedWatchState.error
       : null;
 
   const youtubeEmbed = useMemo(() => extractYouTubeEmbedUrl(movie.trailerUrl), [movie.trailerUrl]);
-  const watchSourceType = useMemo(
-    () => detectWatchSourceType(effectiveWatchUrl),
-    [effectiveWatchUrl]
-  );
-  const hasWatchUrl = watchSourceType !== 'none';
+  const watchSourceType = useMemo(() => {
+    if (effectiveWatchUrl) {
+      if (resolvedWatchState.slug === movie.slug && resolvedWatchState.sourceType !== 'none') {
+        return resolvedWatchState.sourceType;
+      }
+      return detectWatchSourceType(effectiveWatchUrl);
+    }
+    return movie.watchSourceType || 'none';
+  }, [effectiveWatchUrl, movie.slug, movie.watchSourceType, resolvedWatchState]);
+  const hasWatchUrl = hasPotentialStream && (Boolean(effectiveWatchUrl) || isLoadingWatchSource);
   const watchAsYoutube = useMemo(
     () => extractYouTubeEmbedUrl(effectiveWatchUrl),
     [effectiveWatchUrl]
@@ -583,12 +614,16 @@ export function MovieDetailView({
               </div>
             </div>
           </div>
-        ) : activeTab === 'watch' && isUnlockingAdultSource ? (
+        ) : activeTab === 'watch' && isLoadingWatchSource ? (
           <div className="w-full aspect-video bg-[#0B0D13] border border-[var(--zf-border)] rounded-2xl overflow-hidden flex flex-col items-center justify-center gap-3 text-center p-6 shadow-2xl">
-            <Loader2 className="w-8 h-8 text-[#e50914] animate-spin" />
-            <p className="text-sm font-medium text-zinc-200">Se deblochează redarea 18+...</p>
+            <Loader2 className="w-8 h-8 text-[#f5b800] animate-spin" />
+            <p className="text-sm font-medium text-zinc-200">
+              {isAdultMovie ? 'Se deblochează redarea 18+...' : 'Se pregătește fluxul video...'}
+            </p>
           </div>
-        ) : activeTab === 'watch' && (watchSourceType === 'hls' || watchSourceType === 'video') ? (
+        ) : activeTab === 'watch' &&
+          effectiveWatchUrl &&
+          (watchSourceType === 'hls' || watchSourceType === 'video') ? (
           <div className="border border-[var(--zf-border)] rounded-2xl overflow-hidden bg-black shadow-2xl">
             <HlsVideoPlayer
               key={effectiveWatchUrl}
@@ -604,6 +639,7 @@ export function MovieDetailView({
               onPlaybackStart={handleMoviePlay}
               onPlaybackStateChange={handlePlaybackStateChange}
               onDurationDetected={handleDurationDetected}
+              onReloadRequest={() => setTokenNonce((n) => n + 1)}
             />
           </div>
         ) : (
@@ -634,7 +670,7 @@ export function MovieDetailView({
                   <p className="font-display text-base font-semibold text-zinc-100">
                     {activeTab === 'trailer'
                       ? 'Trailer indisponibil momentan'
-                      : adultUnlockError || 'Sursa video este în curs de actualizare'}
+                      : watchUnlockError || 'Sursa video este în curs de actualizare'}
                   </p>
                   <p className="text-xs text-zinc-400">
                     Poți lăsa un comentariu mai jos sau solicita filmul în secțiunea Cere un film.

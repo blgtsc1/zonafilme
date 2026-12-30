@@ -45,12 +45,9 @@ const nextConfig: NextConfig = {
           },
         ],
       },
-      { source: '/api/movies/catalog', headers: tizenCorsHeaders },
       { source: '/api/movies/search', headers: tizenCorsHeaders },
-      { source: '/api/series', headers: tizenCorsHeaders },
       { source: '/api/subtitles/lookup', headers: tizenCorsHeaders },
       { source: '/api/subtitles/file/:path*', headers: tizenCorsHeaders },
-      { source: '/api/hls-proxy', headers: tizenCorsHeaders },
     ];
   },
   async rewrites() {

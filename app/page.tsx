@@ -2,13 +2,13 @@ import type { Metadata } from 'next';
 import { PublicStorefront } from '@/components/PublicStorefront';
 import { getAllMovieStats } from '@/lib/communityStore';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
-import { isEroticMovie, type Movie } from '@/lib/movieTypes';
+import { isEroticMovie } from '@/lib/movieTypes';
 import { getPremiumConfig } from '@/lib/premiumConfigStore';
-import { listPublishedSeries } from '@/lib/seriesStore';
+import { listPublishedSeries, toPublicSeriesRecord } from '@/lib/seriesStore';
 import {
   fetchPublicCatalogServer,
-  type PublicMovieRecord,
   SITE_URL,
+  toPublicClientMovie,
 } from '@/lib/serverCatalog';
 
 export const dynamic = 'force-dynamic';
@@ -60,37 +60,6 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
   };
 }
 
-function toClientMovie(record: PublicMovieRecord): Movie {
-  return {
-    id: record.id,
-    title: record.title,
-    slug: record.slug,
-    year: record.year,
-    genres: record.genres,
-    duration: record.duration,
-    description: record.description,
-    cast: record.cast,
-    posterUrl: record.posterUrl,
-    trailerUrl: record.trailerUrl,
-    watchUrl: isEroticMovie(record) ? '' : record.watchUrl || '',
-    rating: record.rating,
-    status: 'publicat',
-    tmdbId: record.tmdbId,
-    createdBy: '',
-    createdAt: null,
-    updatedAt: null,
-    backdropUrl: record.backdropUrl || '',
-    hasSubtitle: Boolean(record.hasSubtitle),
-    country: record.country || '',
-    audioLanguage: record.audioLanguage || 'Engleză',
-    quality: record.quality || 'Full HD',
-    isDubbed: Boolean(record.isDubbed),
-    releaseDate: record.releaseDate || '',
-    createdAtIso: record.createdAtIso || '',
-    updatedAtIso: record.updatedAtIso || '',
-  };
-}
-
 function firstParam(val?: string | string[]): string {
   if (Array.isArray(val)) return (val[0] || '').trim();
   return (val || '').trim();
@@ -101,7 +70,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
     searchParams,
     fetchPublicCatalogServer(),
   ]);
-  const initialSeries = listPublishedSeries();
+  const initialSeries = listPublishedSeries().map(toPublicSeriesRecord);
   const initialPremiumConfig = getPremiumConfig();
 
   const rawView = firstParam(params?.view);
@@ -148,7 +117,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd) }}
       />
       <PublicStorefront
-        initialMovies={movies.map(toClientMovie)}
+        initialMovies={movies.map(toPublicClientMovie)}
         initialSeries={initialSeries}
         initialLiveStats={initialLiveStats}
         initialStatsMap={statsMap}

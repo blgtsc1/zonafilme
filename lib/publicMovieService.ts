@@ -3,7 +3,8 @@
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestoreErrors';
-import { isEroticMovie, type Movie } from './movieTypes';
+import { detectWatchSourceType } from './mediaUrl';
+import { type Movie } from './movieTypes';
 
 /**
  * Fetches published movies for the public ZonaFilme storefront.
@@ -34,7 +35,9 @@ export async function fetchPublishedMovies(): Promise<Movie[]> {
         cast: String(data.cast || ''),
         posterUrl: String(data.posterUrl || ''),
         trailerUrl: String(data.trailerUrl || ''),
-        watchUrl: isEroticMovie({ genres }) ? '' : String(data.watchUrl || ''),
+        watchUrl: '',
+        hasWatchStream: Boolean(String(data.watchUrl || '').trim()),
+        watchSourceType: detectWatchSourceType(String(data.watchUrl || '')),
         rating: Number(data.rating || 0),
         status: 'publicat',
         tmdbId: String(data.tmdbId || ''),

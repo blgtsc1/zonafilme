@@ -6,6 +6,8 @@ export interface EpisodeRecord {
   episodeNumber: number;
   title: string;
   watchUrl: string;
+  hasWatchStream?: boolean;
+  watchSourceType?: 'hls' | 'video' | 'youtube' | 'embed' | 'none';
   subtitleUrl?: string;
   duration: number;
   description?: string;

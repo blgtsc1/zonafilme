@@ -56,7 +56,15 @@ export type WatchSourceType = 'hls' | 'video' | 'youtube' | 'embed' | 'none';
 
 export function detectWatchSourceType(url: string): WatchSourceType {
   const trimmed = url.trim();
-  if (!trimmed || !isSafeExternalUrl(trimmed)) return 'none';
+  if (!trimmed) return 'none';
+
+  // Recognize opaque tokenized same-origin stream proxy URLs
+  if (trimmed.startsWith('/api/hls-proxy?')) {
+    const lower = trimmed.toLowerCase();
+    return lower.includes('ext=.mp4') ? 'video' : 'hls';
+  }
+
+  if (!isSafeExternalUrl(trimmed)) return 'none';
 
   if (extractYouTubeEmbedUrl(trimmed)) {
     return 'youtube';
@@ -66,6 +74,11 @@ export function detectWatchSourceType(url: string): WatchSourceType {
     const parsed = new URL(trimmed);
     const pathname = parsed.pathname.toLowerCase();
     const fullLower = trimmed.toLowerCase();
+
+    if (pathname === '/api/hls-proxy') {
+      if (fullLower.includes('ext=.mp4')) return 'video';
+      if (fullLower.includes('ext=.m3u8') || parsed.searchParams.has('t')) return 'hls';
+    }
 
     if (
       pathname.endsWith('.m3u8') ||

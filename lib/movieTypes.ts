@@ -14,6 +14,8 @@ export interface Movie {
   posterUrl: string;
   trailerUrl: string;
   watchUrl: string;
+  hasWatchStream?: boolean;
+  watchSourceType?: 'hls' | 'video' | 'youtube' | 'embed' | 'none';
   rating: number;
   status: MovieStatus;
   tmdbId: string;

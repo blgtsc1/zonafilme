@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveDataDir } from './dataDir';
+import { detectWatchSourceType } from './mediaUrl';
 import { getMovieExtrasMap, type MovieQuality } from './movieExtrasStore';
+import type { Movie } from './movieTypes';
+import { extractPrimaryWatchUrl } from './streamToken';
 import { listAllSubtitleRecords } from './subtitleStore';
 
 export const SITE_URL = (
@@ -465,6 +468,41 @@ export async function fetchPublicCatalogServer(forceRefresh = false): Promise<{
   return {
     movies: enrichWithLocalMetadata(result.movies),
     genres: result.genres,
+  };
+}
+
+export function toPublicClientMovie(record: PublicMovieRecord): Movie {
+  const primaryUrl = extractPrimaryWatchUrl(record.watchUrl || '');
+  const sourceType = detectWatchSourceType(primaryUrl);
+  return {
+    id: record.id,
+    title: record.title,
+    slug: record.slug,
+    year: record.year,
+    genres: record.genres,
+    duration: record.duration,
+    description: record.description,
+    cast: record.cast,
+    posterUrl: record.posterUrl,
+    trailerUrl: record.trailerUrl,
+    watchUrl: '',
+    hasWatchStream: Boolean(primaryUrl) && sourceType !== 'none',
+    watchSourceType: sourceType,
+    rating: record.rating,
+    status: 'publicat',
+    tmdbId: record.tmdbId,
+    createdBy: '',
+    createdAt: null,
+    updatedAt: null,
+    backdropUrl: record.backdropUrl || '',
+    hasSubtitle: Boolean(record.hasSubtitle),
+    country: record.country || '',
+    audioLanguage: record.audioLanguage || 'Engleză',
+    quality: record.quality || 'Full HD',
+    isDubbed: Boolean(record.isDubbed),
+    releaseDate: record.releaseDate || '',
+    createdAtIso: record.createdAtIso || '',
+    updatedAtIso: record.updatedAtIso || '',
   };
 }
 

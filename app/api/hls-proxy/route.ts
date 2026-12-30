@@ -2,7 +2,18 @@ import dns from 'node:dns';
 import dnsPromises from 'node:dns/promises';
 import net from 'node:net';
 import { NextRequest, NextResponse } from 'next/server';
+import { getSeriesBySlug } from '@/lib/seriesStore';
 import { checkRateLimit, extractClientIp } from '@/lib/serverAuth';
+import { fetchPublicCatalogServer } from '@/lib/serverCatalog';
+import {
+  buildTokenizedProxyPath,
+  extractPrimaryWatchUrl,
+  getAllowedCorsOrigin,
+  ipSubnetKey,
+  isAllowedStreamRequest,
+  openStreamToken,
+  sealStreamToken,
+} from '@/lib/streamToken';
 
 // VPS only has public IPv4 routing; avoid Undici IPv6 Happy-Eyeballs stalls/timeouts
 dns.setDefaultResultOrder('ipv4first');
@@ -16,9 +27,10 @@ const ALLOWED_PORTS = new Set(['', '80', '443', '8080', '8443']);
 const DNS_CACHE_TTL_MS = 120_000;
 const MANIFEST_CACHE_TTL_MS = 30_000;
 const LEARNED_ORIGIN_TTL_MS = 60 * 60 * 1000;
+const SEGMENT_TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
 
 const validatedHostCache = new Map<string, number>();
-const manifestCache = new Map<string, { body: string; expiresAt: number }>();
+const manifestCache = new Map<string, { rawText: string; finalUrl: string; expiresAt: number }>();
 const learnedOriginCache = new Map<string, { origin: string; expiresAt: number }>();
 
 const BLOCKED_HOSTNAMES = new Set([
@@ -29,23 +41,39 @@ const BLOCKED_HOSTNAMES = new Set([
   'instance-data',
 ]);
 
+function applyCorsHeaders(headers: Headers, req: NextRequest): void {
+  headers.set('Vary', 'Origin');
+  const allowedOrigin = getAllowedCorsOrigin(req);
+  if (allowedOrigin) {
+    headers.set('Access-Control-Allow-Origin', allowedOrigin);
+    headers.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept, Range');
+  }
+}
+
+export async function OPTIONS(req: NextRequest) {
+  const headers = new Headers();
+  applyCorsHeaders(headers, req);
+  return new NextResponse(null, { status: 204, headers });
+}
+
 function isPrivateOrReservedIpv4(ip: string): boolean {
   const parts = ip.split('.').map(Number);
   if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
     return true;
   }
   const [a, b] = parts;
-  if (a === 0) return true; // 0.0.0.0/8
-  if (a === 10) return true; // 10.0.0.0/8
-  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
-  if (a === 127) return true; // 127.0.0.0/8 (loopback)
-  if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / cloud metadata)
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
   if (a === 192 && b === 0 && parts[2] === 0) return true;
   if (a === 192 && b === 0 && parts[2] === 2) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true; // benchmark
-  if (a >= 224) return true; // multicast & reserved
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
   return false;
 }
 
@@ -56,9 +84,9 @@ function isPrivateOrReservedIpv6(ip: string): boolean {
     const mapped = lower.slice(7);
     if (net.isIPv4(mapped)) return isPrivateOrReservedIpv4(mapped);
   }
-  if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // Unique local fc00::/7
-  if (/^fe[89ab]/.test(lower)) return true; // Link-local fe80::/10
-  if (lower.startsWith('ff')) return true; // Multicast
+  if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
+  if (/^fe[89ab]/.test(lower)) return true;
+  if (lower.startsWith('ff')) return true;
   return false;
 }
 
@@ -132,8 +160,20 @@ async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-function buildProxyUrl(targetUrl: string): string {
-  return `/api/hls-proxy?url=${encodeURIComponent(targetUrl)}`;
+function buildEncryptedProxyUrl(
+  absoluteUrl: string,
+  ipKey: string,
+  exp: number,
+  isAppToken: boolean
+): string {
+  const token = sealStreamToken({
+    k: 'u',
+    u: absoluteUrl,
+    ip: ipKey,
+    exp,
+    ...(isAppToken ? { app: 1 as const } : {}),
+  });
+  return buildTokenizedProxyPath(token);
 }
 
 function resolveRelativeUrl(uri: string, baseUrl: string): string {
@@ -144,24 +184,30 @@ function resolveRelativeUrl(uri: string, baseUrl: string): string {
   }
 }
 
-function rewriteM3u8Manifest(manifestText: string, manifestUrl: string): string {
+function rewriteM3u8Manifest(
+  manifestText: string,
+  manifestUrl: string,
+  clientIp: string,
+  isAppToken: boolean
+): string {
+  const ipKey = ipSubnetKey(clientIp);
+  const exp = Date.now() + SEGMENT_TOKEN_TTL_MS;
+
   return manifestText
     .split(/\r?\n/)
     .map((line) => {
       const trimmed = line.trim();
       if (!trimmed) return line;
 
-      // Rewrite URI="..." inside tags such as #EXT-X-KEY, #EXT-X-MAP, #EXT-X-MEDIA, #EXT-X-I-FRAME-STREAM-INF
       if (trimmed.startsWith('#')) {
         return line.replace(/URI="([^"]+)"/g, (_match, rawUri: string) => {
           const absolute = resolveRelativeUrl(rawUri, manifestUrl);
-          return `URI="${buildProxyUrl(absolute)}"`;
+          return `URI="${buildEncryptedProxyUrl(absolute, ipKey, exp, isAppToken)}"`;
         });
       }
 
-      // Segment or nested playlist URI line
       const absolute = resolveRelativeUrl(trimmed, manifestUrl);
-      return buildProxyUrl(absolute);
+      return buildEncryptedProxyUrl(absolute, ipKey, exp, isAppToken);
     })
     .join('\n');
 }
@@ -177,7 +223,6 @@ function isDirectStreamSegment(url: URL): boolean {
   );
 }
 
-/** Hosts that answer 200 only for a specific player origin (or 403 if Referer is the CDN itself). */
 const PLAYBACK_ORIGIN_BY_HOST: Record<string, string> = {
   'filmm.link': 'https://sitefilme.com',
   'stf01.vip': 'https://sitefilme.com',
@@ -227,8 +272,6 @@ async function fetchWithSafeRedirects(
       headers.Range = rangeHeader;
     }
 
-    // Timeout ONLY covers connection + response headers; cleared immediately once headers arrive
-    // so large 10 MB+ .ts video segments are never aborted mid-stream.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
     let res: Response;
@@ -272,59 +315,191 @@ function isLikelyManifest(url: URL, contentType: string): boolean {
   );
 }
 
+function isTmdbImageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'image.tmdb.org';
+  } catch {
+    return false;
+  }
+}
+
+function unwrapNestedToken(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      (host === 'zonafilme.com' || host === 'www.zonafilme.com') &&
+      parsed.pathname === '/api/hls-proxy'
+    ) {
+      return (parsed.searchParams.get('t') || '').trim();
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
 export async function GET(req: NextRequest) {
   const clientIp = extractClientIp(req);
   const rl = checkRateLimit('hls-proxy', clientIp, 720, 60_000);
   if (!rl.allowed) {
+    const headers = new Headers({
+      'Retry-After': String(rl.retryAfterSec),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    applyCorsHeaders(headers, req);
     return NextResponse.json(
       { error: 'Prea multe cereri către proxy. Încearcă din nou în câteva secunde.' },
-      {
-        status: 429,
-        headers: {
-          'Retry-After': String(rl.retryAfterSec),
-          'X-Content-Type-Options': 'nosniff',
-        },
-      }
+      { status: 429, headers }
     );
   }
 
+  let token = req.nextUrl.searchParams.get('t')?.trim() || '';
   const rawUrl = req.nextUrl.searchParams.get('url')?.trim() || '';
-  if (!rawUrl) {
-    return NextResponse.json(
-      { error: 'Lipsește parametrul url.' },
-      { status: 400, headers: { 'X-Content-Type-Options': 'nosniff' } }
-    );
+
+  // Double-proxy unwrap safety for PS4/Tizen clients passing a tokenized URL into ?url=
+  if (!token && rawUrl) {
+    const nestedToken = unwrapNestedToken(rawUrl);
+    if (nestedToken) {
+      token = nestedToken;
+    }
+  }
+
+  let resolvedUrl = '';
+  let isTokenized = false;
+  let isAppToken = false;
+
+  if (token) {
+    const opened = openStreamToken(token, clientIp);
+    if (!opened.ok) {
+      const headers = new Headers({
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      applyCorsHeaders(headers, req);
+      return NextResponse.json(
+        {
+          error:
+            opened.reason === 'expired'
+              ? 'Sesiunea video a expirat. Reîncarcă pagina.'
+              : 'Acces neautorizat la fluxul video.',
+        },
+        { status: 403, headers }
+      );
+    }
+
+    isTokenized = true;
+    isAppToken = Boolean(opened.payload.app);
+
+    if (!isAllowedStreamRequest(req, isAppToken)) {
+      const headers = new Headers({
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      applyCorsHeaders(headers, req);
+      return NextResponse.json(
+        { error: 'Redarea externă (hotlinking) nu este permisă.' },
+        { status: 403, headers }
+      );
+    }
+
+    if (opened.payload.k === 'm') {
+      const targetSlug = opened.payload.slug.toLowerCase();
+      let { movies } = await fetchPublicCatalogServer();
+      let found = movies.find((m) => m.slug.toLowerCase() === targetSlug);
+      if (!found) {
+        const refreshed = await fetchPublicCatalogServer(true);
+        movies = refreshed.movies;
+        found = movies.find((m) => m.slug.toLowerCase() === targetSlug);
+      }
+      resolvedUrl = found ? extractPrimaryWatchUrl(found.watchUrl || '') : '';
+      if (!resolvedUrl) {
+        const headers = new Headers({
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        applyCorsHeaders(headers, req);
+        return NextResponse.json(
+          { error: 'Sursa video nu a fost găsită.' },
+          { status: 404, headers }
+        );
+      }
+    } else if (opened.payload.k === 'e') {
+      const targetEpId = opened.payload.ep;
+      const series = getSeriesBySlug(opened.payload.slug, false);
+      const ep = series?.episodes.find((item) => item.id === targetEpId);
+      resolvedUrl = ep ? extractPrimaryWatchUrl(ep.watchUrl || '') : '';
+      if (!resolvedUrl) {
+        const headers = new Headers({
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        applyCorsHeaders(headers, req);
+        return NextResponse.json(
+          { error: 'Sursa episodului nu a fost găsită.' },
+          { status: 404, headers }
+        );
+      }
+    } else {
+      resolvedUrl = opened.payload.u;
+    }
+  } else {
+    // Untokenized ?url= is ONLY allowed for image.tmdb.org posters (PS4 image cache)
+    if (!rawUrl || !isTmdbImageUrl(rawUrl)) {
+      const headers = new Headers({
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      applyCorsHeaders(headers, req);
+      return NextResponse.json(
+        { error: 'Acces direct blocat. Fluxurile video pot fi redate doar prin ZonaFilme.com.' },
+        { status: 403, headers }
+      );
+    }
+    resolvedUrl = rawUrl;
   }
 
   let targetUrl: URL;
   try {
-    targetUrl = await validatePublicHttpUrl(rawUrl);
+    targetUrl = await validatePublicHttpUrl(resolvedUrl);
   } catch (err) {
+    const headers = new Headers({
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    applyCorsHeaders(headers, req);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'URL invalid.' },
-      { status: 400, headers: { 'X-Content-Type-Options': 'nosniff' } }
+      { status: 400, headers }
     );
   }
 
-  // Fast-path cached rewritten .m3u8 manifest for instant player startup
+  // Fast-path cached RAW .m3u8 manifest rewritten with fresh per-client encrypted tokens
   const cacheKey = targetUrl.toString();
-  if (isLikelyManifest(targetUrl, '')) {
+  if (isTokenized && isLikelyManifest(targetUrl, '')) {
     const cachedManifest = manifestCache.get(cacheKey);
     if (cachedManifest && cachedManifest.expiresAt > Date.now()) {
-      return new NextResponse(cachedManifest.body, {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
-          'Cache-Control': 'public, max-age=30',
-          'X-Content-Type-Options': 'nosniff',
-        },
+      const rewritten = rewriteM3u8Manifest(
+        cachedManifest.rawText,
+        cachedManifest.finalUrl,
+        clientIp,
+        isAppToken
+      );
+      const headers = new Headers({
+        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
       });
+      applyCorsHeaders(headers, req);
+      return new NextResponse(rewritten, { status: 200, headers });
     }
   }
 
-  // Hand off binary HLS segments (.ts/.m4s/.aac) to Nginx C zero-buffering proxy via X-Accel-Redirect
-  // so Node.js SSR event-loop never stalls video streaming.
+  // Hand off verified binary HLS segments (.ts/.m4s/.aac) to Nginx C zero-buffering proxy
   if (
+    isTokenized &&
     req.headers.get('x-nginx-hls-accel') === '1' &&
     isDirectStreamSegment(targetUrl) &&
     !isLikelyManifest(targetUrl, '')
@@ -336,7 +511,8 @@ export async function GET(req: NextRequest) {
     accelHeaders.set('X-HLS-Host', targetUrl.host);
     accelHeaders.set('X-HLS-Origin', origin);
     accelHeaders.set('X-HLS-Referer', origin ? `${origin.replace(/\/$/, '')}/` : '');
-    accelHeaders.set('Cache-Control', 'public, max-age=3600, immutable');
+    accelHeaders.set('X-HLS-Cors-Origin', getAllowedCorsOrigin(req) || '');
+    accelHeaders.set('Cache-Control', 'private, max-age=3600');
     accelHeaders.set('X-Content-Type-Options', 'nosniff');
     return new NextResponse(null, { status: 200, headers: accelHeaders });
   }
@@ -346,7 +522,6 @@ export async function GET(req: NextRequest) {
     const playbackHeaders = playbackHeadersFor(targetUrl);
     let { res, finalUrl } = await fetchWithSafeRedirects(targetUrl, rangeHeader, playbackHeaders);
 
-    // Some CDNs answer 403 until the request carries the origin from Access-Control-Allow-Origin.
     if (res.status === 403 && !playbackHeaders.Referer) {
       const allowedOrigin = res.headers.get('access-control-allow-origin') || '';
       if (allowedOrigin.startsWith('https://') && allowedOrigin !== '*') {
@@ -364,90 +539,83 @@ export async function GET(req: NextRequest) {
         ({ res, finalUrl } = await fetchWithSafeRedirects(targetUrl, rangeHeader, retryHeaders));
       }
     }
+
     const contentType = res.headers.get('content-type') || '';
-    const acao = res.headers.get('access-control-allow-origin') || '';
-    const serverHeader = (res.headers.get('server') || '').toLowerCase();
 
     if (!res.ok) {
-      const restrictedOrigin = acao && acao !== '*' ? acao : null;
-      const isCloudflare = serverHeader.includes('cloudflare') || Boolean(res.headers.get('cf-ray'));
-
-      let reason = `Serverul sursă (${finalUrl.hostname}) a refuzat cererea (HTTP ${res.status}).`;
-      if (res.status === 403 && restrictedOrigin) {
-        reason = `Serverul sursă (${finalUrl.hostname}) permite redarea doar pe domeniul ${restrictedOrigin}${isCloudflare ? ' și blochează cererile externe prin Cloudflare' : ''}.`;
-      } else if (res.status === 403 && isCloudflare) {
-        reason = `Serverul sursă (${finalUrl.hostname}) blochează accesul prin protecția Cloudflare (HTTP 403).`;
-      } else if (res.status === 404 || res.status === 410) {
-        reason = `Linkul video nu a fost găsit sau a expirat pe serverul ${finalUrl.hostname} (HTTP ${res.status}).`;
-      }
-
+      const headers = new Headers({
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      applyCorsHeaders(headers, req);
       return NextResponse.json(
         {
-          error: reason,
+          error:
+            res.status === 404 || res.status === 410
+              ? 'Fluxul video nu a fost găsit sau a expirat pe sursă.'
+              : `Serverul video a refuzat cererea (HTTP ${res.status}).`,
           upstreamStatus: res.status,
-          restrictedOrigin,
-          isCloudflare,
-          host: finalUrl.hostname,
         },
         {
           status: res.status >= 400 && res.status < 600 ? res.status : 502,
-          headers: { 'X-Content-Type-Options': 'nosniff' },
+          headers,
         }
       );
     }
 
-    // Handle HLS playlists (.m3u8)
-    if (isLikelyManifest(finalUrl, contentType)) {
+    if (isTokenized && isLikelyManifest(finalUrl, contentType)) {
       const text = await res.text();
       const trimmed = text.trimStart();
 
-      // Never proxy HTML pages masquerading as .m3u8 (e.g. Cloudflare challenge / hotlink block)
       if (!trimmed.startsWith('#EXTM3U')) {
+        const headers = new Headers({
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        applyCorsHeaders(headers, req);
         return NextResponse.json(
-          {
-            error: `Serverul ${finalUrl.hostname} nu a returnat un playlist HLS valid (#EXTM3U). Este posibil ca linkul să fie protejat anti-hotlink sau expirat.`,
-            host: finalUrl.hostname,
-          },
-          { status: 502, headers: { 'X-Content-Type-Options': 'nosniff' } }
+          { error: 'Sursa nu a returnat un playlist HLS valid (#EXTM3U).' },
+          { status: 502, headers }
         );
       }
 
-      const rewritten = rewriteM3u8Manifest(text, finalUrl.toString());
       if (manifestCache.size > 100) manifestCache.clear();
       manifestCache.set(cacheKey, {
-        body: rewritten,
+        rawText: text,
+        finalUrl: finalUrl.toString(),
         expiresAt: Date.now() + MANIFEST_CACHE_TTL_MS,
       });
-      return new NextResponse(rewritten, {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
-          'Cache-Control': 'public, max-age=30',
-          'X-Content-Type-Options': 'nosniff',
-        },
+
+      const rewritten = rewriteM3u8Manifest(text, finalUrl.toString(), clientIp, isAppToken);
+      const headers = new Headers({
+        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
       });
+      applyCorsHeaders(headers, req);
+      return new NextResponse(rewritten, { status: 200, headers });
     }
 
-    // Block raw HTML responses from being echoed by the media proxy
     if (contentType.toLowerCase().includes('text/html')) {
+      const headers = new Headers({
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      applyCorsHeaders(headers, req);
       return NextResponse.json(
-        {
-          error: `Linkul de pe ${finalUrl.hostname} a returnat o pagină HTML în loc de un flux video.`,
-          host: finalUrl.hostname,
-        },
-        { status: 415, headers: { 'X-Content-Type-Options': 'nosniff' } }
+        { error: 'Sursa a returnat o pagină HTML în loc de flux video.' },
+        { status: 415, headers }
       );
     }
 
-    // Stream video/audio/subtitle/key segments directly with browser cache for immutable .ts/.m4s
-    const isImmutableSegment = /\.(ts|m4s|mp4|aac|vtt)(\?|$)/i.test(finalUrl.pathname);
     const outHeaders = new Headers();
     outHeaders.set('Content-Type', contentType || 'application/octet-stream');
     outHeaders.set(
       'Cache-Control',
-      isImmutableSegment ? 'public, max-age=3600, immutable' : 'no-store'
+      isTokenized ? 'private, max-age=3600' : 'public, max-age=86400'
     );
     outHeaders.set('X-Content-Type-Options', 'nosniff');
+    applyCorsHeaders(outHeaders, req);
 
     const contentLength = res.headers.get('content-length');
     if (contentLength) outHeaders.set('Content-Length', contentLength);
@@ -464,11 +632,14 @@ export async function GET(req: NextRequest) {
     });
   } catch (err) {
     console.error('HLS proxy error:', err);
+    const headers = new Headers({
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    applyCorsHeaders(headers, req);
     return NextResponse.json(
-      {
-        error: `Eroare la conectarea cu serverul video (${targetUrl.hostname}). Verifică dacă linkul este activ.`,
-      },
-      { status: 502, headers: { 'X-Content-Type-Options': 'nosniff' } }
+      { error: 'Eroare la conectarea cu serverul video. Verifică dacă sursa este activă.' },
+      { status: 502, headers }
     );
   }
 }

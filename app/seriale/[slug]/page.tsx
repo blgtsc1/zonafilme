@@ -1,10 +1,10 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { preconnect, prefetchDNS } from 'react-dom';
+import { preconnect } from 'react-dom';
 import { SeriesDetailClient } from '@/components/SeriesDetailClient';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
-import { detectWatchSourceType, extractSafeOrigin } from '@/lib/mediaUrl';
-import { getSeriesBySlug, listPublishedSeries } from '@/lib/seriesStore';
+import { extractSafeOrigin } from '@/lib/mediaUrl';
+import { getSeriesBySlug, listPublishedSeries, toPublicSeriesRecord } from '@/lib/seriesStore';
 import { SITE_URL } from '@/lib/serverCatalog';
 
 export const dynamic = 'force-dynamic';
@@ -50,21 +50,17 @@ export default async function SeriesSlugPage({ params, searchParams }: SeriesPag
     notFound();
   }
 
-  const otherSeries = listPublishedSeries().filter((item) => item.id !== series.id);
+  const otherSeries = listPublishedSeries()
+    .filter((item) => item.id !== series.id)
+    .map(toPublicSeriesRecord);
   const initialLiveStats = getLiveStatsSnapshot();
 
   const initialSeason = query.s && /^\d+$/.test(query.s) ? Number(query.s) : undefined;
   const initialEpisode = query.e && /^\d+$/.test(query.e) ? Number(query.e) : undefined;
 
-  const firstEp = series.episodes[0];
-  const watchOrigin = firstEp ? extractSafeOrigin(firstEp.watchUrl) : null;
-  const watchType = firstEp ? detectWatchSourceType(firstEp.watchUrl) : 'none';
-  if (watchOrigin && (watchType === 'hls' || watchType === 'video' || watchType === 'embed')) {
-    prefetchDNS(watchOrigin);
-    preconnect(watchOrigin, { crossOrigin: 'anonymous' });
-  }
+  // Warm connection only to poster origin; never leak upstream video hosts in SSR HTML
   const posterOrigin = extractSafeOrigin(series.posterUrl);
-  if (posterOrigin && posterOrigin !== watchOrigin) {
+  if (posterOrigin) {
     preconnect(posterOrigin);
   }
 
@@ -97,7 +93,7 @@ export default async function SeriesSlugPage({ params, searchParams }: SeriesPag
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <SeriesDetailClient
-        series={series}
+        series={toPublicSeriesRecord(series)}
         otherSeries={otherSeries}
         initialLiveStats={initialLiveStats}
         initialSeason={initialSeason}
