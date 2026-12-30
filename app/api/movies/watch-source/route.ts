@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { detectWatchSourceType } from '@/lib/mediaUrl';
-import { isEroticMovie } from '@/lib/movieTypes';
 import { getSeriesBySlug } from '@/lib/seriesStore';
 import { checkRateLimit, extractClientIp, verifyFirebaseUser } from '@/lib/serverAuth';
 import { fetchPublicCatalogServer } from '@/lib/serverCatalog';
@@ -31,6 +30,18 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       { error: 'Cerere neautorizată.' },
       { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
+    );
+  }
+
+  const user = await verifyFirebaseUser(req);
+  if (!user) {
+    return NextResponse.json(
+      {
+        error:
+          'Ai nevoie de un cont gratuit pentru a viziona. Site-ul este 100% gratis și fără reclame!',
+        requiresAuth: true,
+      },
+      { status: 401, headers: { 'Cache-Control': 'private, no-store' } }
     );
   }
 
@@ -103,16 +114,6 @@ export async function GET(req: NextRequest) {
       { error: 'Filmul nu a fost găsit.' },
       { status: 404, headers: { 'Cache-Control': 'private, no-store' } }
     );
-  }
-
-  if (isEroticMovie(found)) {
-    const user = await verifyFirebaseUser(req);
-    if (!user) {
-      return NextResponse.json(
-        { error: 'Autentificare necesară pentru a reda filmele din Adult Zone (18+).' },
-        { status: 401, headers: { 'Cache-Control': 'private, no-store' } }
-      );
-    }
   }
 
   const rawUrl = extractPrimaryWatchUrl(found.watchUrl || '');
