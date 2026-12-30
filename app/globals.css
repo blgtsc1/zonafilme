@@ -97,8 +97,8 @@ html[data-theme="netflix"] {
   --zf-gold: #d80712;
   --zf-gold-hover: #f40612;
   --zf-gold-text: #ffffff;
-  --zf-accent-text: #ff4d57;
-  --zf-accent-soft: rgba(255, 77, 87, 0.16);
+  --zf-accent-text: #ff7278;
+  --zf-accent-soft: rgba(255, 114, 120, 0.16);
   --zf-header-bg: rgba(20, 20, 20, 0.96);
 }
 
@@ -114,16 +114,16 @@ html[data-theme="netflix"] [class*="hover:bg-[#f5b800]"]:hover {
   color: #ffffff !important;
 }
 html[data-theme="netflix"] [class*="border-[#f5b800]"] {
-  border-color: #ff4d57 !important;
+  border-color: #ff7278 !important;
 }
 html[data-theme="netflix"] [class*="hover:border-[#f5b800]"]:hover {
-  border-color: #ff4d57 !important;
+  border-color: #ff7278 !important;
 }
 html[data-theme="netflix"] [class*="text-[#f5b800]"] {
-  color: #ff4d57 !important;
+  color: #ff7278 !important;
 }
 html[data-theme="netflix"] [class*="fill-[#f5b800]"] {
-  fill: #ff4d57 !important;
+  fill: #ff7278 !important;
 }
 html[data-theme="netflix"] ::selection {
   background-color: rgba(229, 9, 20, 0.45);
@@ -145,7 +145,7 @@ html[data-theme="netflix"] ::selection {
 .zf-chat-pulse {
   color: var(--zf-accent-text);
   border-color: var(--zf-accent-text);
-  background-color: var(--zf-accent-soft);
+  background-color: var(--zf-surface-2);
   will-change: opacity;
   animation: zfChatPulseOpacity 2.4s ease-in-out infinite;
 }

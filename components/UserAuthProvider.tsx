@@ -242,6 +242,7 @@ export function UserAuthProvider({ children }: { children: React.ReactNode }) {
         const cred = await fbAuth.createUserWithEmailAndPassword(auth, trimmedEmail, password);
         if (name.trim()) {
           await fbAuth.updateProfile(cred.user, { displayName: name.trim().slice(0, 40) });
+          void mergeWithCloud(cred.user, 'replace');
         }
       } else {
         await fbAuth.signInWithEmailAndPassword(auth, trimmedEmail, password);

@@ -26,6 +26,7 @@ import {
   type SeriesRecord,
 } from '@/lib/seriesTypes';
 import type { SubtitlePublicInfo } from '@/lib/subtitleTypes';
+import { recordWatchHistory } from '@/lib/userLibrary';
 import { CommentsSection } from './CommentsSection';
 import { ErrorBoundary } from './ErrorBoundary';
 import { HlsVideoPlayer } from './HlsVideoPlayer';
@@ -291,6 +292,9 @@ export function SeriesDetailClient({
 
   const handlePlaybackStart = useCallback(() => {
     if (!activeEpisode) return;
+    recordWatchHistory(
+      `seriale/${series.slug}/s${activeEpisode.seasonNumber}e${activeEpisode.episodeNumber}`
+    );
     void sendLiveStatsAction({
       action: 'watch_start',
       slug: `seriale/${series.slug}`,

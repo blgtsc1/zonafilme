@@ -1351,10 +1351,10 @@ function PublicStorefrontInner({
                     className="w-7 h-7 flex items-center justify-center cursor-pointer focus:outline-none"
                   >
                     <span
-                      className={`h-1.5 rounded-full transition-opacity duration-200 ${
+                      className={`h-1.5 rounded-full ${
                         idx === safeHeroIndex
-                          ? 'w-5 bg-[#d80712] opacity-100'
-                          : 'w-2 bg-white/60 opacity-75 hover:opacity-100'
+                          ? 'w-5 bg-[#d80712]'
+                          : 'w-2 bg-white/60 hover:bg-white/90'
                       }`}
                     />
                   </button>

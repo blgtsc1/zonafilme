@@ -205,19 +205,30 @@ export function listRegisteredUsers(): Array<{
   favoritesCount: number;
   historyCount: number;
   progressCount: number;
+  favorites: string[];
+  history: StoredHistoryItem[];
+  progress: StoredWatchProgressItem[];
   updatedAt: number;
 }> {
   const rt = getRuntime();
   return Object.values(rt.data.users)
-    .map((u) => ({
-      uid: u.uid,
-      email: u.email,
-      displayName: u.displayName,
-      favoritesCount: (u.favorites || []).length,
-      historyCount: (u.history || []).length,
-      progressCount: (u.progress || []).length,
-      updatedAt: u.updatedAt || 0,
-    }))
+    .map((u) => {
+      const favorites = [...(u.favorites || [])];
+      const history = [...(u.history || [])].sort((a, b) => b.viewedAt - a.viewedAt);
+      const progress = [...(u.progress || [])].sort((a, b) => b.updatedAt - a.updatedAt);
+      return {
+        uid: u.uid,
+        email: u.email,
+        displayName: u.displayName,
+        favoritesCount: favorites.length,
+        historyCount: history.length,
+        progressCount: progress.length,
+        favorites,
+        history,
+        progress,
+        updatedAt: u.updatedAt || 0,
+      };
+    })
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 

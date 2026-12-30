@@ -290,12 +290,12 @@ export function SiteHeader({
           </Link>
           <Link
             href="/chat"
-            className={`inline-flex items-center gap-1.5 transition-colors ${
+            className={`inline-flex items-center gap-1.5 ${
               activeNav === 'chat'
                 ? 'text-[var(--zf-accent-text)] font-semibold'
                 : chatActivity.hasPulse
                   ? 'px-2.5 py-1 rounded-full border zf-chat-pulse font-bold'
-                  : 'hover:text-[var(--zf-accent-text)]'
+                  : 'transition-colors hover:text-[var(--zf-accent-text)]'
             }`}
           >
             <MessageCircle className="w-4 h-4 shrink-0" />
@@ -788,7 +788,7 @@ export function SiteFooter() {
             <button
               type="button"
               onClick={() => void handleFooterPush()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--zf-accent-soft)] border border-[#f5b800]/40 text-xs font-bold text-[var(--zf-accent-text)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--zf-surface)] hover:bg-[var(--zf-surface-hover)] border border-[var(--zf-border-strong)] text-xs font-bold text-[var(--zf-accent-text)] cursor-pointer"
             >
               {pushSubscribed ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
               {pushSubscribed ? 'Oprește alertele' : 'Alerte filme noi'}

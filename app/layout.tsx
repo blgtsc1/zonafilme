@@ -173,6 +173,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <link rel="dns-prefetch" href="https://image.tmdb.org" />
+        <link rel="preconnect" href="https://image.tmdb.org" crossOrigin="anonymous" />
         <link rel="me" href={ENTITY_LINKS.github} />
         <link rel="me" href={ENTITY_LINKS.hfOrg} />
         <link rel="me" href={ENTITY_LINKS.hfSpace} />
