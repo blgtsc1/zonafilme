@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Eye, Play, Tv } from 'lucide-react';
 import {
@@ -61,6 +61,33 @@ export function LiveStatsBar({ initialStats }: LiveStatsBarProps) {
 
   const tickerItems = stats.watchingMovies;
   const tickerDurationSec = Math.max(16, tickerItems.length * 6);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const primaryRowRef = useRef<HTMLDivElement | null>(null);
+  const [shouldMarquee, setShouldMarquee] = useState(false);
+
+  useEffect(() => {
+    const measure = () => {
+      const wrap = wrapRef.current;
+      const row = primaryRowRef.current;
+      if (!wrap || !row || tickerItems.length < 2) {
+        setShouldMarquee(false);
+        return;
+      }
+      setShouldMarquee(row.scrollWidth > wrap.clientWidth + 4);
+    };
+
+    const rafId = window.requestAnimationFrame(measure);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && wrapRef.current) {
+      ro = new ResizeObserver(measure);
+      ro.observe(wrapRef.current);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
+  }, [tickerItems]);
 
   const renderTickerCard = (
     item: LiveStatsSnapshot['watchingMovies'][number],
@@ -130,20 +157,30 @@ export function LiveStatsBar({ initialStats }: LiveStatsBarProps) {
           </div>
         </div>
 
-        {/* Right: News-style continuously scrolling compact ticker */}
-        <div className="flex items-center min-w-0 flex-1 overflow-hidden">
+        {/* Right: News-style ticker (scrolls & clones only when items overflow container width) */}
+        <div ref={wrapRef} className="flex items-center min-w-0 flex-1 overflow-hidden">
           {tickerItems.length > 0 ? (
             <div
-              className="zf-ticker-wrap relative w-full overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_16px,black_calc(100%-16px),transparent)]"
-              style={{ '--zf-ticker-duration': `${tickerDurationSec}s` } as React.CSSProperties}
+              className={
+                shouldMarquee
+                  ? 'zf-ticker-wrap relative w-full overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_16px,black_calc(100%-16px),transparent)]'
+                  : 'relative w-full overflow-hidden'
+              }
+              style={
+                shouldMarquee
+                  ? ({ '--zf-ticker-duration': `${tickerDurationSec}s` } as React.CSSProperties)
+                  : undefined
+              }
             >
-              <div className="zf-ticker-track">
-                <div className="flex items-center gap-2 pr-2 shrink-0">
+              <div className={shouldMarquee ? 'zf-ticker-track' : 'flex items-center'}>
+                <div ref={primaryRowRef} className="flex items-center gap-2 pr-2 shrink-0">
                   {tickerItems.map((item) => renderTickerCard(item, 'a'))}
                 </div>
-                <div className="flex items-center gap-2 pr-2 shrink-0" aria-hidden="true">
-                  {tickerItems.map((item) => renderTickerCard(item, 'b', true))}
-                </div>
+                {shouldMarquee && (
+                  <div className="flex items-center gap-2 pr-2 shrink-0" aria-hidden="true">
+                    {tickerItems.map((item) => renderTickerCard(item, 'b', true))}
+                  </div>
+                )}
               </div>
             </div>
           ) : (
