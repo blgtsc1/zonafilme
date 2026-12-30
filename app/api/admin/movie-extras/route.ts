@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMovieExtrasMap, upsertMovieExtra, type MovieQuality } from '@/lib/movieExtrasStore';
 import { requireAdminOrSecret } from '@/lib/serverAuth';
-import { invalidatePublicCatalogCache } from '@/lib/serverCatalog';
+import {
+  invalidatePublicCatalogCache,
+  upsertCatalogMovieSnapshot,
+} from '@/lib/serverCatalog';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,11 +32,36 @@ export async function POST(req: NextRequest) {
     isDubbed?: boolean;
     releaseDate?: string;
     invalidateOnly?: boolean;
+    movieSnapshot?: {
+      id: string;
+      title: string;
+      slug: string;
+      year: number;
+      genres: string[];
+      duration: number;
+      description: string;
+      cast: string;
+      posterUrl: string;
+      trailerUrl: string;
+      watchUrl: string;
+      rating: number;
+      tmdbId: string;
+      status?: string;
+      updatedAtIso?: string;
+    };
   };
   try {
     body = (await req.json()) as typeof body;
   } catch {
     return NextResponse.json({ error: 'Format JSON invalid.' }, { status: 400 });
+  }
+
+  if (body.movieSnapshot && body.movieSnapshot.slug) {
+    upsertCatalogMovieSnapshot({
+      ...body.movieSnapshot,
+      updatedAtIso: body.movieSnapshot.updatedAtIso || new Date().toISOString(),
+    });
+    return NextResponse.json({ ok: true });
   }
 
   if (body.invalidateOnly) {

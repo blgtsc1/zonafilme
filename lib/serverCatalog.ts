@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { resolveDataDir } from './dataDir';
 import { getMovieExtrasMap, type MovieQuality } from './movieExtrasStore';
 import { listAllSubtitleRecords } from './subtitleStore';
 
@@ -64,6 +67,7 @@ interface CatalogCache {
   movies: PublicMovieRecord[];
   genres: Array<{ name: string; count: number }>;
   fetchedAt: number;
+  lastFirestoreAttemptAt?: number;
 }
 
 let catalogCache: CatalogCache | null = null;
@@ -71,11 +75,124 @@ let inFlightCatalogFetch: Promise<{
   movies: PublicMovieRecord[];
   genres: Array<{ name: string; count: number }>;
 }> | null = null;
-const FRESH_TTL_MS = 60 * 1000;
-const STALE_TTL_MS = 5 * 60 * 1000;
+
+// Cache catalog aggressively in RAM + on disk so PM2 restarts & crawlers
+// never burn Firestore daily read quota (429 RESOURCE_EXHAUSTED).
+const FRESH_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const STALE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const FORCE_REFRESH_COOLDOWN_MS = 60 * 1000; // at most 1 unauthenticated refresh/min
+const ERROR_RETRY_COOLDOWN_MS = 5 * 60 * 1000; // wait 5 min before retrying after 429/failure
+
+function getCacheFile(): string {
+  return path.join(resolveDataDir(), 'catalog-cache.json');
+}
+
+function readDiskCache(): CatalogCache | null {
+  try {
+    const file = getCacheFile();
+    if (!fs.existsSync(file)) return null;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<CatalogCache>;
+    if (!parsed || !Array.isArray(parsed.movies) || parsed.movies.length === 0) {
+      return null;
+    }
+    return {
+      movies: parsed.movies,
+      genres: Array.isArray(parsed.genres) ? parsed.genres : computeGenresFromMovies(parsed.movies),
+      fetchedAt: typeof parsed.fetchedAt === 'number' ? parsed.fetchedAt : 0,
+      lastFirestoreAttemptAt:
+        typeof parsed.lastFirestoreAttemptAt === 'number' ? parsed.lastFirestoreAttemptAt : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeDiskCache(cache: CatalogCache): void {
+  if (!cache.movies || cache.movies.length === 0) return;
+  try {
+    const file = getCacheFile();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(tmp, JSON.stringify(cache), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch {
+    // non-fatal disk cache failure
+  }
+}
+
+function computeGenresFromMovies(
+  movies: PublicMovieRecord[]
+): Array<{ name: string; count: number }> {
+  const genreCounts = new Map<string, number>();
+  for (const m of movies) {
+    for (const g of m.genres || []) {
+      const clean = String(g || '').trim();
+      if (clean) genreCounts.set(clean, (genreCounts.get(clean) || 0) + 1);
+    }
+  }
+  return Array.from(genreCounts.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ro'));
+}
+
+function ensureHydratedCache(): CatalogCache | null {
+  if (!catalogCache) {
+    catalogCache = readDiskCache();
+  }
+  return catalogCache;
+}
 
 export function invalidatePublicCatalogCache(): void {
-  catalogCache = null;
+  const existing = ensureHydratedCache();
+  if (existing) {
+    // Keep movies intact as fallback in case Firestore is throttled, mark stale for refresh
+    existing.fetchedAt = 0;
+    existing.lastFirestoreAttemptAt = 0;
+  }
+}
+
+export function upsertCatalogMovieSnapshot(
+  movie: Omit<
+    PublicMovieRecord,
+    'backdropUrl' | 'hasSubtitle' | 'country' | 'audioLanguage' | 'quality' | 'isDubbed' | 'releaseDate'
+  > & { status?: string }
+): void {
+  const existing = ensureHydratedCache() ?? { movies: [], genres: [], fetchedAt: 0 };
+  const slugLower = movie.slug.trim().toLowerCase();
+  const nextMovies = existing.movies.filter((m) => m.slug.toLowerCase() !== slugLower);
+  if (movie.status !== 'ciorna') {
+    nextMovies.unshift({
+      id: movie.id,
+      title: movie.title,
+      slug: movie.slug,
+      year: movie.year,
+      genres: movie.genres,
+      duration: movie.duration,
+      description: movie.description,
+      cast: movie.cast,
+      posterUrl: movie.posterUrl,
+      trailerUrl: movie.trailerUrl,
+      watchUrl: movie.watchUrl,
+      rating: movie.rating,
+      tmdbId: movie.tmdbId,
+      updatedAtIso: movie.updatedAtIso || new Date().toISOString(),
+      backdropUrl: '',
+      hasSubtitle: false,
+      country: '',
+      audioLanguage: 'Engleză',
+      quality: 'Full HD',
+      isDubbed: false,
+      releaseDate: '',
+    });
+  }
+  const updated: CatalogCache = {
+    movies: nextMovies,
+    genres: computeGenresFromMovies(nextMovies),
+    fetchedAt: Date.now(),
+    lastFirestoreAttemptAt: existing.lastFirestoreAttemptAt || 0,
+  };
+  catalogCache = updated;
+  writeDiskCache(updated);
 }
 
 function readString(fields: Record<string, FirestoreFieldValue>, key: string): string {
@@ -105,6 +222,7 @@ async function fetchPublicCatalogUncached(): Promise<{
   movies: PublicMovieRecord[];
   genres: Array<{ name: string; count: number }>;
 }> {
+  const fallback = ensureHydratedCache();
   const projectId = (
     process.env.FIREBASE_PROJECT_ID ||
     process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
@@ -117,7 +235,11 @@ async function fetchPublicCatalogUncached(): Promise<{
   ).trim();
 
   if (!projectId) {
-    return { movies: [], genres: [] };
+    return fallback ? { movies: fallback.movies, genres: fallback.genres } : { movies: [], genres: [] };
+  }
+
+  if (fallback) {
+    fallback.lastFirestoreAttemptAt = Date.now();
   }
 
   const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -141,7 +263,7 @@ async function fetchPublicCatalogUncached(): Promise<{
               value: { stringValue: 'publicat' },
             },
           },
-          limit: 200,
+          limit: 500,
         },
       }),
       cache: 'no-store',
@@ -149,8 +271,8 @@ async function fetchPublicCatalogUncached(): Promise<{
     });
 
     if (!res.ok) {
-      return catalogCache
-        ? { movies: catalogCache.movies, genres: catalogCache.genres }
+      return fallback
+        ? { movies: fallback.movies, genres: fallback.genres }
         : { movies: [], genres: [] };
     }
 
@@ -205,11 +327,24 @@ async function fetchPublicCatalogUncached(): Promise<{
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ro'));
 
-    catalogCache = { movies, genres, fetchedAt: Date.now() };
-    return { movies, genres };
+    if (movies.length > 0) {
+      const nextCache: CatalogCache = {
+        movies,
+        genres,
+        fetchedAt: Date.now(),
+        lastFirestoreAttemptAt: Date.now(),
+      };
+      catalogCache = nextCache;
+      writeDiskCache(nextCache);
+      return { movies, genres };
+    }
+
+    return fallback
+      ? { movies: fallback.movies, genres: fallback.genres }
+      : { movies, genres };
   } catch {
-    return catalogCache
-      ? { movies: catalogCache.movies, genres: catalogCache.genres }
+    return fallback
+      ? { movies: fallback.movies, genres: fallback.genres }
       : { movies: [], genres: [] };
   }
 }
@@ -256,24 +391,38 @@ export async function fetchPublicCatalogServer(forceRefresh = false): Promise<{
   genres: Array<{ name: string; count: number }>;
 }> {
   const now = Date.now();
-  if (!forceRefresh && catalogCache) {
-    const age = now - catalogCache.fetchedAt;
-    if (age < FRESH_TTL_MS) {
+  const existing = ensureHydratedCache();
+
+  if (existing && existing.movies.length > 0) {
+    const age = now - existing.fetchedAt;
+    const sinceAttempt = now - (existing.lastFirestoreAttemptAt || 0);
+
+    // Rate-limit even forceRefresh calls so invalid/404 crawler URLs cannot burn Firestore quota
+    if (forceRefresh && sinceAttempt < FORCE_REFRESH_COOLDOWN_MS) {
       return {
-        movies: enrichWithLocalMetadata(catalogCache.movies),
-        genres: catalogCache.genres,
+        movies: enrichWithLocalMetadata(existing.movies),
+        genres: existing.genres,
       };
     }
-    if (age < STALE_TTL_MS) {
-      if (!inFlightCatalogFetch) {
-        inFlightCatalogFetch = fetchPublicCatalogUncached().finally(() => {
-          inFlightCatalogFetch = null;
-        });
+
+    if (!forceRefresh) {
+      if (age < FRESH_TTL_MS || sinceAttempt < ERROR_RETRY_COOLDOWN_MS) {
+        return {
+          movies: enrichWithLocalMetadata(existing.movies),
+          genres: existing.genres,
+        };
       }
-      return {
-        movies: enrichWithLocalMetadata(catalogCache.movies),
-        genres: catalogCache.genres,
-      };
+      if (age < STALE_TTL_MS) {
+        if (!inFlightCatalogFetch) {
+          inFlightCatalogFetch = fetchPublicCatalogUncached().finally(() => {
+            inFlightCatalogFetch = null;
+          });
+        }
+        return {
+          movies: enrichWithLocalMetadata(existing.movies),
+          genres: existing.genres,
+        };
+      }
     }
   }
 

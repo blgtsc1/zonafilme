@@ -518,23 +518,43 @@ function AdminAppInner() {
     setMobileMenuOpen(false);
   };
 
-  const invalidateCatalogCache = useCallback(async () => {
-    const activeUser = auth.currentUser;
-    if (!activeUser) return;
-    try {
-      const token = await activeUser.getIdToken();
-      await fetch('/api/admin/movie-extras', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ invalidateOnly: true }),
-      });
-    } catch {
-      // ignore
-    }
-  }, []);
+  const invalidateCatalogCache = useCallback(
+    async (movieSnapshot?: {
+      id: string;
+      title: string;
+      slug: string;
+      year: number;
+      genres: string[];
+      duration: number;
+      description: string;
+      cast: string;
+      posterUrl: string;
+      trailerUrl: string;
+      watchUrl: string;
+      rating: number;
+      tmdbId: string;
+      status?: string;
+    }) => {
+      const activeUser = auth.currentUser;
+      if (!activeUser) return;
+      try {
+        const token = await activeUser.getIdToken();
+        await fetch('/api/admin/movie-extras', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(
+            movieSnapshot ? { movieSnapshot } : { invalidateOnly: true }
+          ),
+        });
+      } catch {
+        // ignore
+      }
+    },
+    []
+  );
 
   const openCreateForm = () => {
     setEditingMovie(null);
@@ -1028,7 +1048,22 @@ function AdminAppInner() {
         }
       }
 
-      void invalidateCatalogCache();
+      void invalidateCatalogCache({
+        id: editingMovie?.id || preparedData.slug,
+        title: preparedData.title.trim(),
+        slug: preparedData.slug,
+        year: Number(preparedData.year) || new Date().getFullYear(),
+        genres: preparedData.genres,
+        duration: Number(preparedData.duration) || 0,
+        description: preparedData.description,
+        cast: preparedData.cast,
+        posterUrl: preparedData.posterUrl,
+        trailerUrl: preparedData.trailerUrl,
+        watchUrl: preparedData.watchUrl.trim(),
+        rating: Number(preparedData.rating) || 0,
+        tmdbId: preparedData.tmdbId,
+        status: preparedData.status,
+      });
       showToast('success', successMsg);
       await loadMovies();
       openDashboard();

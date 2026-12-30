@@ -411,9 +411,16 @@ function PublicStorefrontInner({
     setLoading(true);
     setError(null);
     try {
+      const res = await fetch('/api/movies/catalog', { cache: 'no-store' });
+      const data = (await res.json().catch(() => null)) as { movies?: Movie[] } | null;
+      const list = Array.isArray(data?.movies) ? data.movies : [];
+      if (list.length > 0) {
+        setAllMovies(list.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
+        return;
+      }
       const { fetchPublishedMovies } = await import('@/lib/publicMovieService');
-      const list = await fetchPublishedMovies();
-      setAllMovies(list.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
+      const fallback = await fetchPublishedMovies();
+      setAllMovies(fallback.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
     } catch {
       setError('Nu s-au putut încărca filmele momentan. Încearcă să reîncarci pagina.');
     } finally {
@@ -431,9 +438,16 @@ function PublicStorefrontInner({
     }, 0);
 
     if (!hasInitialMovies) {
-      void import('@/lib/publicMovieService')
-        .then(({ fetchPublishedMovies }) => fetchPublishedMovies())
-        .then((list) => {
+      fetch('/api/movies/catalog', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then(async (data: { movies?: Movie[] } | null) => {
+          if (!active) return;
+          if (Array.isArray(data?.movies) && data.movies.length > 0) {
+            setAllMovies(data.movies.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
+            return;
+          }
+          const { fetchPublishedMovies } = await import('@/lib/publicMovieService');
+          const list = await fetchPublishedMovies();
           if (active) setAllMovies(list.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
         })
         .catch(() => {
