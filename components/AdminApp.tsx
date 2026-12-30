@@ -9,6 +9,7 @@ import {
   Bell,
   Crown,
   ExternalLink,
+  HandHeart,
   Mail,
   MessagesSquare,
   Film,
@@ -48,6 +49,7 @@ import { AdminRequestsPanel } from './AdminRequestsPanel';
 import { AdminAnnouncementsPanel } from './AdminAnnouncementsPanel';
 import { AdminChatPanel } from './AdminChatPanel';
 import { AdminContactPanel } from './AdminContactPanel';
+import { AdminDonationsPanel } from './AdminDonationsPanel';
 import { AdminPremiumPanel } from './AdminPremiumPanel';
 import { AdminSeriesPanel } from './AdminSeriesPanel';
 import { AdminUsersPanel } from './AdminUsersPanel';
@@ -60,7 +62,7 @@ import { MovieForm, type MovieSubmitSubtitleOptions } from './MovieForm';
 import { readFileAsBase64, SubtitleManagerModal } from './SubtitleManagerModal';
 import { ToastNotification, type ToastMessage } from './ToastNotification';
 
-type ActiveView = 'dashboard' | 'series' | 'announcements' | 'premium' | 'chat' | 'users' | 'contact' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
+type ActiveView = 'dashboard' | 'series' | 'announcements' | 'premium' | 'donations' | 'chat' | 'users' | 'contact' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
 type AdminStatus = 'idle' | 'checking' | 'authorized' | 'denied';
 
 function extractFriendlyError(err: unknown, fallback: string): string {
@@ -467,6 +469,13 @@ function AdminAppInner() {
 
   const openPremium = () => {
     setView('premium');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openDonations = () => {
+    setView('donations');
     setEditingMovie(null);
     setFormServerError(null);
     setMobileMenuOpen(false);
@@ -1221,6 +1230,8 @@ function AdminAppInner() {
         ? 'Anunțuri & Push'
       : view === 'premium'
         ? 'Premium Gratuit'
+      : view === 'donations'
+        ? 'Donații & Metode de plată'
       : view === 'chat'
         ? 'Moderare Chat'
       : view === 'users'
@@ -1340,6 +1351,19 @@ function AdminAppInner() {
             >
               <Crown className="w-4 h-4 shrink-0 text-amber-400" />
               <span className="flex-1 text-left">Premium Gratuit</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openDonations}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'donations'
+                  ? 'bg-white/[0.06] text-amber-400'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <HandHeart className="w-4 h-4 shrink-0 text-amber-400" />
+              <span className="flex-1 text-left">Donații</span>
             </button>
 
             <button
@@ -1669,6 +1693,8 @@ function AdminAppInner() {
             <AdminAnnouncementsPanel user={user} onNotify={showToast} autoPushOnNewMovie={autoPushOnNewMovie} onToggleAutoPush={handleToggleAutoPush} configSaving={configSaving} onSubscriberCountChange={setPushSubscribersCount} />
           ) : view === 'premium' ? (
             <AdminPremiumPanel user={user} onNotify={showToast} />
+          ) : view === 'donations' ? (
+            <AdminDonationsPanel user={user} onNotify={showToast} />
           ) : view === 'chat' ? (
             <AdminChatPanel user={user} onNotify={showToast} />
           ) : view === 'users' ? (

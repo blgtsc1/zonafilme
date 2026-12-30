@@ -376,3 +376,105 @@ html[data-theme="streamit"] footer.zf-site-footer {
   background-color: #121212;
   border-top-color: #262525;
 }
+
+/* ===== Donations Floating Glassmorphism Animations ===== */
+@keyframes zfDonateFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes zfDonateShimmer {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  65%, 100% {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+
+@keyframes zfDonateOrb {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(18px, -22px, 0) scale(1.08);
+    opacity: 0.62;
+  }
+}
+
+@keyframes zfDonatePopoverIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.zf-donate-float {
+  animation: zfDonateFloat 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.zf-donate-float:hover {
+  animation-play-state: paused;
+}
+
+.zf-donate-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.zf-donate-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.36),
+    transparent
+  );
+  animation: zfDonateShimmer 4.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.zf-donate-orb {
+  animation: zfDonateOrb 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.zf-donate-popover {
+  animation: zfDonatePopoverIn 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.zf-donate-card {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
+}
+
+.zf-donate-card:hover {
+  transform: translate3d(0, -6px, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zf-donate-float,
+  .zf-donate-shimmer::after,
+  .zf-donate-orb,
+  .zf-donate-popover {
+    animation: none !important;
+  }
+  .zf-donate-card:hover {
+    transform: none;
+  }
+}
+

@@ -11,6 +11,7 @@ import {
   Copy,
   Crown,
   Flame,
+  HandHeart,
   Heart,
   History,
   Home,
@@ -38,6 +39,7 @@ export type BottomNavTab =
   | 'series'
   | 'erotic'
   | 'premium'
+  | 'donate'
   | 'chat'
   | 'genres'
   | 'top'
@@ -394,6 +396,19 @@ export function SiteHeader({
             <span>Cere</span>
           </Link>
 
+          <Link
+            href="/doneaza"
+            title="Susține ZonaFilme (PayPal & Paysafecard)"
+            className={`hidden sm:inline-flex items-center gap-1.5 px-3 h-9 rounded-full text-xs font-extrabold border transition-all whitespace-nowrap shrink-0 ${
+              activeNav === 'donate'
+                ? 'bg-[#f5b800] text-[#111318] border-[#f5b800] shadow-[0_0_20px_rgba(245,184,0,0.4)]'
+                : 'bg-[#f5b800]/10 text-[#f5b800] border-[#f5b800]/55 hover:bg-[#f5b800] hover:text-[#111318]'
+            }`}
+          >
+            <HandHeart className="w-3.5 h-3.5 shrink-0" />
+            <span>Donează</span>
+          </Link>
+
           <button
             type="button"
             onClick={() => setSearchOpen((prev) => !prev)}
@@ -446,6 +461,14 @@ export function SiteHeader({
                 >
                   <Crown className="w-4 h-4" />
                   Premium Gratuit (beneficii)
+                </Link>
+                <Link
+                  href="/doneaza"
+                  onClick={() => setAccountMenuOpen(false)}
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-amber-300 hover:bg-[#f5b800]/10"
+                >
+                  <HandHeart className="w-4 h-4 text-[#f5b800]" />
+                  Donează / Susține site-ul
                 </Link>
                 <Link
                   href="/?view=favorites"
@@ -848,6 +871,11 @@ export function SiteFooter() {
               <li>
                 <Link href="/premium" className="hover:text-[#f5b800] transition-colors">
                   Premium Gratuit
+                </Link>
+              </li>
+              <li>
+                <Link href="/doneaza" className="hover:text-[#f5b800] transition-colors">
+                  Donează
                 </Link>
               </li>
               <li>

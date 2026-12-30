@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Crown,
   Flame,
+  HandHeart,
   Heart,
   History,
   MessageSquarePlus,
@@ -162,6 +163,17 @@ export function PremiumPageClient({ initialConfig }: { initialConfig: PremiumCon
                   Adult Zone (18+)
                 </p>
                 <p className="text-xs text-[var(--zf-muted)]">Acces deblocat cu cont</p>
+              </Link>
+
+              <Link
+                href="/doneaza"
+                className="group p-4 rounded-2xl bg-gradient-to-br from-[#f5b800]/14 via-[var(--zf-surface-2)] to-[var(--zf-surface-2)] border border-[#f5b800]/40 hover:border-[#f5b800] transition-all hover:-translate-y-0.5 space-y-1.5"
+              >
+                <HandHeart className="w-5 h-5 text-[#f5b800]" />
+                <p className="text-sm font-bold text-[#f5b800] transition-colors">
+                  Donează
+                </p>
+                <p className="text-xs text-[var(--zf-muted)]">Susține serverele (PayPal & Paysafecard)</p>
               </Link>
 
               <Link

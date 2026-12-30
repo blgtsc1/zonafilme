@@ -2,8 +2,10 @@ import type { Metadata, Viewport } from 'next';
 import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans, Roboto } from 'next/font/google';
 import { AnalyticsTracker } from '@/components/AnalyticsTracker';
 import { AnnouncementBanner } from '@/components/AnnouncementBanner';
+import { FloatingDonateWidget } from '@/components/FloatingDonateWidget';
 import { PushOptInPrompt } from '@/components/PushOptInPrompt';
 import { UserAuthProvider } from '@/components/UserAuthProvider';
+import { getDonationsConfig } from '@/lib/donationsConfigStore';
 import { listActiveAnnouncements } from '@/lib/pushStore';
 import { ENTITY_LINKS, SITE_URL } from '@/lib/serverCatalog';
 import { getSiteConfig } from '@/lib/siteConfigStore';
@@ -168,6 +170,7 @@ function buildThemeInitScript(theme: 'netflix' | 'streamit' | 'dark' | 'light'):
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const { defaultTheme } = getSiteConfig();
   const initialAnnouncements = listActiveAnnouncements();
+  const initialDonationsConfig = getDonationsConfig();
   const htmlClass = defaultTheme === 'light' ? 'light' : 'dark';
   const themeScript = buildThemeInitScript(defaultTheme);
   const fontVars = `${dmSans.variable} ${plusJakarta.variable} ${jetbrainsMono.variable} ${roboto.variable}`;
@@ -205,6 +208,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <UserAuthProvider>
           <AnnouncementBanner initialAnnouncements={initialAnnouncements} />
           <PushOptInPrompt />
+          <FloatingDonateWidget initialConfig={initialDonationsConfig} />
           {children}
         </UserAuthProvider>
       </body>
