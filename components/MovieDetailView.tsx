@@ -44,7 +44,11 @@ import { CommentsSection } from './CommentsSection';
 import { HlsVideoPlayer, type ExternalSubtitleTrack } from './HlsVideoPlayer';
 import { PosterThumbnail } from './PosterThumbnail';
 import { useUserAuth } from './UserAuthProvider';
-import { WatchAuthPromptModal, WatchPlayerPreviewGate } from './WatchLoginGate';
+import {
+  WATCH_NUDGE_STORAGE_KEY,
+  WatchAccountNoticeBanner,
+  WatchAuthPromptModal,
+} from './WatchLoginGate';
 
 interface MovieDetailViewProps {
   movie: Movie;
@@ -75,7 +79,31 @@ export function MovieDetailView({
   const { user, loading: authLoading, openAuthModal, getIdToken } = useUserAuth();
   const [tokenNonce, setTokenNonce] = useState(0);
   const [watchAuthPromptOpen, setWatchAuthPromptOpen] = useState(false);
-  const showWatchAuthModal = watchAuthPromptOpen && !user;
+  const showWatchAuthModal = watchAuthPromptOpen && !user && !isAdultMovie;
+
+  // Non-blocking centered reminder once per session for logged-out visitors
+  useEffect(() => {
+    if (isAdultMovie || authLoading || user) return;
+    try {
+      if (window.sessionStorage.getItem(WATCH_NUDGE_STORAGE_KEY) === '1') return;
+    } catch {
+      // ignore storage errors
+    }
+    const timer = window.setTimeout(() => {
+      setWatchAuthPromptOpen(true);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [authLoading, isAdultMovie, user]);
+
+  const dismissWatchAuthPrompt = useCallback(() => {
+    try {
+      window.sessionStorage.setItem(WATCH_NUDGE_STORAGE_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+    setWatchAuthPromptOpen(false);
+  }, []);
+
   const [resolvedWatchState, setResolvedWatchState] = useState<{
     slug: string;
     url: string;
@@ -88,7 +116,8 @@ export function MovieDetailView({
     Boolean(movie.watchUrl.trim()) || movie.hasWatchStream !== false;
 
   useEffect(() => {
-    if (movie.watchUrl.trim() || !hasPotentialStream || authLoading || !user) return;
+    if (movie.watchUrl.trim() || !hasPotentialStream) return;
+    if (isAdultMovie && (authLoading || !user)) return;
 
     let active = true;
     const timerId = window.setTimeout(() => {
@@ -102,23 +131,29 @@ export function MovieDetailView({
       });
       void (async () => {
         try {
-          const token = await getIdToken();
-          if (!active) return;
-          if (!token) {
-            setResolvedWatchState({
-              slug: movie.slug,
-              url: '',
-              sourceType: 'none',
-              loading: false,
-              error: 'Autentifică-te cu un cont gratuit pentru a viziona.',
-            });
-            return;
+          const headers: HeadersInit = {};
+          if (isAdultMovie || user) {
+            const token = await getIdToken();
+            if (!active) return;
+            if (isAdultMovie && !token) {
+              setResolvedWatchState({
+                slug: movie.slug,
+                url: '',
+                sourceType: 'none',
+                loading: false,
+                error: 'Autentifică-te din nou pentru a debloca redarea.',
+              });
+              return;
+            }
+            if (token) {
+              headers.Authorization = `Bearer ${token}`;
+            }
           }
 
           const res = await fetch(
             `/api/movies/watch-source?slug=${encodeURIComponent(movie.slug)}`,
             {
-              headers: { Authorization: `Bearer ${token}` },
+              headers,
               cache: 'no-store',
             }
           );
@@ -126,16 +161,6 @@ export function MovieDetailView({
             | { ok?: boolean; watchUrl?: string; sourceType?: WatchSourceType; error?: string }
             | null;
           if (!active) return;
-          if (res.status === 401) {
-            setResolvedWatchState({
-              slug: movie.slug,
-              url: '',
-              sourceType: 'none',
-              loading: false,
-              error: 'Autentifică-te cu un cont gratuit pentru a viziona.',
-            });
-            return;
-          }
           if (!res.ok || !data?.watchUrl) {
             setResolvedWatchState({
               slug: movie.slug,
@@ -172,23 +197,25 @@ export function MovieDetailView({
       active = false;
       window.clearTimeout(timerId);
     };
-  }, [authLoading, getIdToken, hasPotentialStream, movie.slug, movie.watchUrl, tokenNonce, user]);
+  }, [authLoading, getIdToken, hasPotentialStream, isAdultMovie, movie.slug, movie.watchUrl, tokenNonce, user]);
 
   const effectiveWatchUrl = useMemo(() => {
-    if (!user) return '';
+    if (isAdultMovie && !user) return '';
     if (movie.watchUrl.trim()) return movie.watchUrl.trim();
     return resolvedWatchState.slug === movie.slug ? resolvedWatchState.url.trim() : '';
-  }, [movie.slug, movie.watchUrl, resolvedWatchState, user]);
+  }, [isAdultMovie, movie.slug, movie.watchUrl, resolvedWatchState, user]);
 
   const isLoadingWatchSource =
     !movie.watchUrl.trim() &&
     hasPotentialStream &&
-    (authLoading ||
-      (Boolean(user) &&
-        (resolvedWatchState.slug !== movie.slug || resolvedWatchState.loading)));
+    (isAdultMovie
+      ? authLoading ||
+        (Boolean(user) &&
+          (resolvedWatchState.slug !== movie.slug || resolvedWatchState.loading))
+      : resolvedWatchState.slug !== movie.slug || resolvedWatchState.loading);
 
   const watchUnlockError =
-    resolvedWatchState.slug === movie.slug && Boolean(user)
+    resolvedWatchState.slug === movie.slug && (!isAdultMovie || Boolean(user))
       ? resolvedWatchState.error
       : null;
 
@@ -620,13 +647,6 @@ export function MovieDetailView({
               </div>
             </div>
           </div>
-        ) : activeTab === 'watch' && !isAdultMovie && !user && !authLoading ? (
-          <WatchPlayerPreviewGate
-            title={movie.title}
-            poster={movie.posterUrl}
-            backdrop={movie.backdropUrl}
-            onRequestWatch={() => setWatchAuthPromptOpen(true)}
-          />
         ) : activeTab === 'watch' && isLoadingWatchSource ? (
           <div className="w-full aspect-video bg-[#0B0D13] border border-[var(--zf-border)] rounded-2xl overflow-hidden flex flex-col items-center justify-center gap-3 text-center p-6 shadow-2xl">
             <Loader2 className="w-8 h-8 text-[#f5b800] animate-spin" />
@@ -692,6 +712,12 @@ export function MovieDetailView({
               </div>
             )}
           </div>
+        )}
+        {!isAdultMovie && !authLoading && !user && (
+          <WatchAccountNoticeBanner
+            onRegister={() => openAuthModal('register')}
+            onLogin={() => openAuthModal('login')}
+          />
         )}
       </section>
 
@@ -1164,8 +1190,7 @@ export function MovieDetailView({
       <WatchAuthPromptModal
         open={showWatchAuthModal}
         title={movie.title}
-        mediaType="movie"
-        onClose={() => setWatchAuthPromptOpen(false)}
+        onClose={dismissWatchAuthPrompt}
         onLogin={() => openAuthModal('login')}
         onRegister={() => openAuthModal('register')}
       />

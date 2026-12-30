@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { CheckCircle2, Lock, Play, ShieldCheck, Sparkles, X } from 'lucide-react';
-import { getTmdbImageProps } from '@/lib/mediaUrl';
+import { CheckCircle2, Clock, ShieldCheck, Sparkles, UserPlus, X } from 'lucide-react';
+
+export const WATCH_NUDGE_STORAGE_KEY = 'zf_watch_nudge_dismissed_v1';
 
 interface WatchAuthPromptModalProps {
   open: boolean;
   title?: string;
-  mediaType?: 'movie' | 'series';
   onClose: () => void;
   onLogin: () => void;
   onRegister: () => void;
@@ -16,7 +16,6 @@ interface WatchAuthPromptModalProps {
 export function WatchAuthPromptModal({
   open,
   title,
-  mediaType = 'movie',
   onClose,
   onLogin,
   onRegister,
@@ -31,8 +30,6 @@ export function WatchAuthPromptModal({
   }, [open, onClose]);
 
   if (!open) return null;
-
-  const mediaWord = mediaType === 'series' ? 'episodul' : 'filmul';
 
   return (
     <div
@@ -49,7 +46,7 @@ export function WatchAuthPromptModal({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Închide fereastra"
+          aria-label="Închide mesajul"
           className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -68,7 +65,7 @@ export function WatchAuthPromptModal({
           id="zf-watch-auth-modal-title"
           className="font-display text-xl sm:text-2xl font-extrabold text-white tracking-tight"
         >
-          Ai nevoie de un cont gratuit pentru a viziona
+          Creează-ți un cont gratuit acum!
         </h2>
 
         {title && (
@@ -78,9 +75,9 @@ export function WatchAuthPromptModal({
         )}
 
         <p className="mt-3 text-xs sm:text-sm text-zinc-300 leading-relaxed">
-          Creează un cont gratuit în 10 secunde (sau intră în cont) și {mediaWord} va porni imediat!
-          ZonaFilme este <strong className="text-white">100% gratis și fără reclame</strong> — contul
-          gratuit ne ajută să protejăm serverele și să păstrăm redarea rapidă.
+          În curând vizionarea fără cont nu va mai fi disponibilă pe ZonaFilme. Fă-ți un cont
+          gratuit în 10 secunde ca să păstrezi accesul nelimitat — site-ul este{' '}
+          <strong className="text-white">100% gratis și fără reclame enervante!</strong>
         </p>
 
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold text-zinc-200">
@@ -94,7 +91,7 @@ export function WatchAuthPromptModal({
           </span>
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            Redare rapidă HD
+            Istoric & Favorite
           </span>
         </div>
 
@@ -107,7 +104,7 @@ export function WatchAuthPromptModal({
             }}
             className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#f5b800] hover:bg-[#ffca28] text-[#111318] text-sm font-extrabold shadow-lg shadow-amber-950/30 transition-colors cursor-pointer"
           >
-            <Play className="w-4 h-4 fill-current" />
+            <UserPlus className="w-4 h-4" />
             Creează cont gratuit
           </button>
           <button
@@ -120,108 +117,54 @@ export function WatchAuthPromptModal({
           >
             Am deja cont — Intră în cont
           </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="mt-1 text-xs text-zinc-400 hover:text-zinc-200 underline underline-offset-4 transition-colors cursor-pointer"
+          >
+            Continuă vizionarea fără cont
+          </button>
         </div>
       </div>
     </div>
   );
 }
 
-interface WatchPlayerPreviewGateProps {
-  title: string;
-  subtitleLabel?: string;
-  poster?: string;
-  backdrop?: string;
-  onRequestWatch: () => void;
+interface WatchAccountNoticeBannerProps {
+  onRegister: () => void;
+  onLogin: () => void;
 }
 
-export function WatchPlayerPreviewGate({
-  title,
-  subtitleLabel = 'Apasă Play pentru a începe',
-  poster,
-  backdrop,
-  onRequestWatch,
-}: WatchPlayerPreviewGateProps) {
+export function WatchAccountNoticeBanner({
+  onRegister,
+  onLogin,
+}: WatchAccountNoticeBannerProps) {
   return (
-    <button
-      type="button"
-      onClick={onRequestWatch}
-      aria-label={`Redă ${title} (cont gratuit necesar)`}
-      className="w-full aspect-video bg-[#0B0D13] border border-[var(--zf-border)] rounded-2xl overflow-hidden relative shadow-2xl group cursor-pointer block text-center"
-    >
-      {backdrop ? (
-        (() => {
-          const bd = getTmdbImageProps(backdrop, 'backdrop');
-          return (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={bd.src || backdrop}
-              srcSet={bd.srcSet}
-              sizes={bd.sizes}
-              alt={title}
-              width={1280}
-              height={720}
-              loading="eager"
-              fetchPriority="high"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover opacity-80 group-hover:opacity-90 transition-opacity"
-            />
-          );
-        })()
-      ) : poster ? (
-        <>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={getTmdbImageProps(poster, 'poster_sm').src || poster}
-            alt=""
-            width={300}
-            height={450}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover opacity-40 blur-2xl scale-125 pointer-events-none"
-          />
-          {(() => {
-            const p = getTmdbImageProps(poster, 'poster_lg');
-            return (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={p.src || poster}
-                srcSet={p.srcSet}
-                sizes={p.sizes}
-                alt={title}
-                width={300}
-                height={450}
-                loading="eager"
-                fetchPriority="high"
-                decoding="async"
-                referrerPolicy="no-referrer"
-                className="relative mx-auto h-[88%] max-w-[46%] object-contain rounded-lg shadow-2xl border border-white/15"
-              />
-            );
-          })()}
-        </>
-      ) : null}
-
-      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-black/55 group-hover:via-black/35 transition-colors" />
-
-      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center p-4 gap-3.5">
-        <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#f5b800] group-hover:bg-[#ffca28] text-[#111318] flex items-center justify-center shadow-2xl transition-transform group-hover:scale-105">
-          <Play className="w-7 h-7 sm:w-9 sm:h-9 fill-current ml-1" />
-        </span>
-
-        <div className="flex flex-col items-center gap-1.5">
-          <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/75 border border-white/20 backdrop-blur-md text-white text-xs sm:text-sm font-semibold shadow-xl">
-            <Lock className="w-3.5 h-3.5 text-[#f5b800] shrink-0" />
-            <span>Cont gratuit necesar · 100% gratis și fără reclame</span>
-          </span>
-          {subtitleLabel && (
-            <span className="text-[11px] sm:text-xs text-zinc-200/90 font-medium drop-shadow">
-              {subtitleLabel}
-            </span>
-          )}
-        </div>
+    <div className="rounded-xl border border-[#f5b800]/30 bg-[#f5b800]/10 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+      <div className="flex items-start sm:items-center gap-2 text-[var(--zf-text)]">
+        <Clock className="w-4 h-4 text-[#f5b800] shrink-0 mt-0.5 sm:mt-0" />
+        <p className="leading-snug">
+          <strong className="text-[#f5b800]">În curând</strong> vizionarea nu va mai fi
+          disponibilă fără cont — creează un cont gratuit acum (site{' '}
+          <strong>100% gratis și fără reclame</strong>).
+        </p>
       </div>
-    </button>
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onRegister}
+          className="px-3 py-1.5 rounded-lg bg-[#f5b800] hover:bg-[#ffca28] text-[#111318] font-bold transition-colors whitespace-nowrap cursor-pointer"
+        >
+          Creează cont gratuit
+        </button>
+        <button
+          type="button"
+          onClick={onLogin}
+          className="px-3 py-1.5 rounded-lg border border-[var(--zf-border)] bg-[var(--zf-surface)] hover:border-[#f5b800]/60 text-[var(--zf-text)] font-semibold transition-colors whitespace-nowrap cursor-pointer"
+        >
+          Intră în cont
+        </button>
+      </div>
+    </div>
   );
 }

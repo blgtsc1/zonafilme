@@ -39,7 +39,11 @@ import { LiveStatsBar } from './LiveStatsBar';
 import { PosterThumbnail } from './PosterThumbnail';
 import { BottomNav, SiteFooter, SiteHeader } from './SiteChrome';
 import { useUserAuth } from './UserAuthProvider';
-import { WatchAuthPromptModal, WatchPlayerPreviewGate } from './WatchLoginGate';
+import {
+  WATCH_NUDGE_STORAGE_KEY,
+  WatchAccountNoticeBanner,
+  WatchAuthPromptModal,
+} from './WatchLoginGate';
 
 interface SeriesDetailClientProps {
   series: SeriesRecord;
@@ -95,9 +99,32 @@ export function SeriesDetailClient({
 }: SeriesDetailClientProps) {
   const playerSectionRef = useRef<HTMLElement | null>(null);
   const lastSavedAtRef = useRef<number>(0);
-  const { user, loading: authLoading, openAuthModal, getIdToken } = useUserAuth();
+  const { user, loading: authLoading, openAuthModal } = useUserAuth();
   const [watchAuthPromptOpen, setWatchAuthPromptOpen] = useState(false);
   const showWatchAuthModal = watchAuthPromptOpen && !user;
+
+  // Non-blocking centered reminder once per session for logged-out visitors
+  useEffect(() => {
+    if (authLoading || user) return;
+    try {
+      if (window.sessionStorage.getItem(WATCH_NUDGE_STORAGE_KEY) === '1') return;
+    } catch {
+      // ignore storage errors
+    }
+    const timer = window.setTimeout(() => {
+      setWatchAuthPromptOpen(true);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [authLoading, user]);
+
+  const dismissWatchAuthPrompt = useCallback(() => {
+    try {
+      window.sessionStorage.setItem(WATCH_NUDGE_STORAGE_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+    setWatchAuthPromptOpen(false);
+  }, []);
 
   const seasons = useMemo(() => getSeriesSeasonNumbers(series.episodes), [series.episodes]);
 
@@ -281,12 +308,8 @@ export function SeriesDetailClient({
       if (scrollToPlayer && playerSectionRef.current) {
         playerSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
-
-      if (!user && !authLoading) {
-        setWatchAuthPromptOpen(true);
-      }
     },
-    [authLoading, series.slug, user]
+    [series.slug]
   );
 
   const handleProgressUpdate = useCallback(
@@ -360,12 +383,11 @@ export function SeriesDetailClient({
     }
   };
 
-  // Resolve short-lived encrypted stream URL for the active episode (requires free account)
+  // Resolve short-lived encrypted stream URL for the active episode
   useEffect(() => {
     if (!activeEpisode) return;
     if (activeEpisode.watchUrl.trim()) return;
     if (activeEpisode.hasWatchStream === false) return;
-    if (authLoading || !user) return;
 
     let active = true;
     const epId = activeEpisode.id;
@@ -380,39 +402,14 @@ export function SeriesDetailClient({
       });
       void (async () => {
         try {
-          const token = await getIdToken();
-          if (!active) return;
-          if (!token) {
-            setEpisodeSourceState({
-              epId,
-              url: '',
-              sourceType: 'none',
-              loading: false,
-              error: 'Autentifică-te cu un cont gratuit pentru a viziona.',
-            });
-            return;
-          }
           const res = await fetch(
             `/api/movies/watch-source?kind=series&slug=${encodeURIComponent(series.slug)}&ep=${encodeURIComponent(epId)}`,
-            {
-              headers: { Authorization: `Bearer ${token}` },
-              cache: 'no-store',
-            }
+            { cache: 'no-store' }
           );
           const data = (await res.json().catch(() => null)) as
             | { ok?: boolean; watchUrl?: string; sourceType?: WatchSourceType; error?: string }
             | null;
           if (!active) return;
-          if (res.status === 401) {
-            setEpisodeSourceState({
-              epId,
-              url: '',
-              sourceType: 'none',
-              loading: false,
-              error: 'Autentifică-te cu un cont gratuit pentru a viziona.',
-            });
-            return;
-          }
           if (!res.ok || !data?.watchUrl) {
             setEpisodeSourceState({
               epId,
@@ -449,20 +446,17 @@ export function SeriesDetailClient({
       active = false;
       window.clearTimeout(timerId);
     };
-  }, [activeEpisode, authLoading, getIdToken, series.slug, sourceNonce, user]);
+  }, [activeEpisode, series.slug, sourceNonce]);
 
-  const effectiveEpisodeUrl =
-    activeEpisode && user
-      ? activeEpisode.watchUrl.trim() ||
-        (episodeSourceState.epId === activeEpisode.id ? episodeSourceState.url.trim() : '')
-      : '';
+  const effectiveEpisodeUrl = activeEpisode
+    ? activeEpisode.watchUrl.trim() ||
+      (episodeSourceState.epId === activeEpisode.id ? episodeSourceState.url.trim() : '')
+    : '';
   const isEpisodeSourceLoading = Boolean(
     activeEpisode &&
       !activeEpisode.watchUrl.trim() &&
       activeEpisode.hasWatchStream !== false &&
-      (authLoading ||
-        (Boolean(user) &&
-          (episodeSourceState.epId !== activeEpisode.id || episodeSourceState.loading)))
+      (episodeSourceState.epId !== activeEpisode.id || episodeSourceState.loading)
   );
   const watchSourceType: WatchSourceType = activeEpisode
     ? effectiveEpisodeUrl
@@ -512,14 +506,7 @@ export function SeriesDetailClient({
               </div>
             )}
 
-            {activeTab === 'watch' && activeEpisode && !user && !authLoading ? (
-              <WatchPlayerPreviewGate
-                title={`${series.title} · ${currentEpisodeCode}`}
-                poster={series.posterUrl}
-                backdrop={series.backdropUrl}
-                onRequestWatch={() => setWatchAuthPromptOpen(true)}
-              />
-            ) : activeTab === 'watch' && activeEpisode && isEpisodeSourceLoading ? (
+            {activeTab === 'watch' && activeEpisode && isEpisodeSourceLoading ? (
               <div className="w-full aspect-video bg-[#0B0D13] border border-[var(--zf-border)] rounded-2xl overflow-hidden flex flex-col items-center justify-center gap-3 text-center p-6 shadow-2xl">
                 <Loader2 className="w-8 h-8 text-[#f5b800] animate-spin" />
                 <p className="text-sm font-medium text-zinc-200">
@@ -634,6 +621,12 @@ export function SeriesDetailClient({
                   </button>
                 </div>
               </div>
+            )}
+            {!authLoading && !user && (
+              <WatchAccountNoticeBanner
+                onRegister={() => openAuthModal('register')}
+                onLogin={() => openAuthModal('login')}
+              />
             )}
           </section>
 
@@ -918,8 +911,7 @@ export function SeriesDetailClient({
         <WatchAuthPromptModal
           open={showWatchAuthModal}
           title={activeEpisode ? `${series.title} ${currentEpisodeCode}` : series.title}
-          mediaType="series"
-          onClose={() => setWatchAuthPromptOpen(false)}
+          onClose={dismissWatchAuthPrompt}
           onLogin={() => openAuthModal('login')}
           onRegister={() => openAuthModal('register')}
         />
