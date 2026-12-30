@@ -35,6 +35,7 @@ export interface PublicMovieRecord {
   watchUrl: string;
   rating: number;
   tmdbId: string;
+  createdAtIso?: string;
   updatedAtIso: string;
   backdropUrl: string;
   hasSubtitle: boolean;
@@ -59,6 +60,7 @@ interface FirestoreRunQueryRow {
   document?: {
     name?: string;
     fields?: Record<string, FirestoreFieldValue>;
+    createTime?: string;
     updateTime?: string;
   };
 }
@@ -95,12 +97,15 @@ function readDiskCache(): CatalogCache | null {
     if (!parsed || !Array.isArray(parsed.movies) || parsed.movies.length === 0) {
       return null;
     }
+    const hasCreatedAt = parsed.movies.some((m) => Boolean(m && m.createdAtIso));
     return {
       movies: parsed.movies,
       genres: Array.isArray(parsed.genres) ? parsed.genres : computeGenresFromMovies(parsed.movies),
-      fetchedAt: typeof parsed.fetchedAt === 'number' ? parsed.fetchedAt : 0,
+      fetchedAt: hasCreatedAt && typeof parsed.fetchedAt === 'number' ? parsed.fetchedAt : 0,
       lastFirestoreAttemptAt:
-        typeof parsed.lastFirestoreAttemptAt === 'number' ? parsed.lastFirestoreAttemptAt : 0,
+        hasCreatedAt && typeof parsed.lastFirestoreAttemptAt === 'number'
+          ? parsed.lastFirestoreAttemptAt
+          : 0,
     };
   } catch {
     return null;
@@ -155,13 +160,22 @@ export function upsertCatalogMovieSnapshot(
   movie: Omit<
     PublicMovieRecord,
     'backdropUrl' | 'hasSubtitle' | 'country' | 'audioLanguage' | 'quality' | 'isDubbed' | 'releaseDate'
-  > & { status?: string }
+  > & { status?: string; createdAtIso?: string }
 ): void {
   const existing = ensureHydratedCache() ?? { movies: [], genres: [], fetchedAt: 0 };
   const slugLower = movie.slug.trim().toLowerCase();
-  const nextMovies = existing.movies.filter((m) => m.slug.toLowerCase() !== slugLower);
+  const prev = existing.movies.find(
+    (m) => m.slug.toLowerCase() === slugLower || (movie.id && m.id === movie.id)
+  );
+  const nextMovies = existing.movies.filter(
+    (m) => m.slug.toLowerCase() !== slugLower && (!movie.id || m.id !== movie.id)
+  );
   if (movie.status !== 'ciorna') {
-    nextMovies.unshift({
+    const nowIso = new Date().toISOString();
+    const resolvedCreatedAtIso = prev
+      ? movie.createdAtIso || prev.createdAtIso || prev.updatedAtIso || nowIso
+      : movie.createdAtIso || nowIso;
+    nextMovies.push({
       id: movie.id,
       title: movie.title,
       slug: movie.slug,
@@ -175,16 +189,22 @@ export function upsertCatalogMovieSnapshot(
       watchUrl: movie.watchUrl,
       rating: movie.rating,
       tmdbId: movie.tmdbId,
-      updatedAtIso: movie.updatedAtIso || new Date().toISOString(),
-      backdropUrl: '',
-      hasSubtitle: false,
-      country: '',
-      audioLanguage: 'Engleză',
-      quality: 'Full HD',
-      isDubbed: false,
-      releaseDate: '',
+      createdAtIso: resolvedCreatedAtIso,
+      updatedAtIso: movie.updatedAtIso || nowIso,
+      backdropUrl: prev?.backdropUrl || '',
+      hasSubtitle: prev?.hasSubtitle || false,
+      country: prev?.country || '',
+      audioLanguage: prev?.audioLanguage || 'Engleză',
+      quality: prev?.quality || 'Full HD',
+      isDubbed: prev?.isDubbed || false,
+      releaseDate: prev?.releaseDate || '',
     });
   }
+  nextMovies.sort(
+    (a, b) =>
+      Date.parse(b.createdAtIso || b.updatedAtIso) -
+      Date.parse(a.createdAtIso || a.updatedAtIso)
+  );
   const updated: CatalogCache = {
     movies: nextMovies,
     genres: computeGenresFromMovies(nextMovies),
@@ -308,6 +328,12 @@ async function fetchPublicCatalogUncached(): Promise<{
         watchUrl: readString(fields, 'watchUrl'),
         rating: readNumber(fields, 'rating'),
         tmdbId: readString(fields, 'tmdbId'),
+        createdAtIso:
+          fields.createdAt?.timestampValue ||
+          doc.createTime ||
+          fields.updatedAt?.timestampValue ||
+          doc.updateTime ||
+          new Date().toISOString(),
         updatedAtIso:
           fields.updatedAt?.timestampValue ||
           doc.updateTime ||
@@ -322,7 +348,11 @@ async function fetchPublicCatalogUncached(): Promise<{
       });
     }
 
-    movies.sort((a, b) => Date.parse(b.updatedAtIso) - Date.parse(a.updatedAtIso));
+    movies.sort(
+      (a, b) =>
+        Date.parse(b.createdAtIso || b.updatedAtIso) -
+        Date.parse(a.createdAtIso || a.updatedAtIso)
+    );
     const genres = Array.from(genreCounts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ro'));

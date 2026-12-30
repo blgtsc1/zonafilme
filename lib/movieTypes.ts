@@ -27,6 +27,7 @@ export interface Movie {
   quality?: '4K' | 'Full HD' | 'HD' | 'CAM';
   isDubbed?: boolean;
   releaseDate?: string;
+  createdAtIso?: string;
   updatedAtIso?: string;
   mediaKind?: 'movie' | 'series';
   hrefOverride?: string;

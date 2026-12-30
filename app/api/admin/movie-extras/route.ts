@@ -47,6 +47,7 @@ export async function POST(req: NextRequest) {
       rating: number;
       tmdbId: string;
       status?: string;
+      createdAtIso?: string;
       updatedAtIso?: string;
     };
   };
@@ -59,6 +60,7 @@ export async function POST(req: NextRequest) {
   if (body.movieSnapshot && body.movieSnapshot.slug) {
     upsertCatalogMovieSnapshot({
       ...body.movieSnapshot,
+      createdAtIso: body.movieSnapshot.createdAtIso || undefined,
       updatedAtIso: body.movieSnapshot.updatedAtIso || new Date().toISOString(),
     });
     return NextResponse.json({ ok: true });

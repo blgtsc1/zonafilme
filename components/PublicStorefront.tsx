@@ -692,6 +692,7 @@ function PublicStorefrontInner({
           (max, ep) => Math.max(max, Number(ep.addedAt) || 0),
           0
         );
+        const addedTs = Math.max(Number(s.createdAt) || 0, latestEpTs) || (Number(s.updatedAt) || 0);
         const bestTs = Math.max(
           Number(s.updatedAt) || 0,
           Number(s.createdAt) || 0,
@@ -722,6 +723,7 @@ function PublicStorefrontInner({
           quality: 'Full HD',
           isDubbed: false,
           releaseDate: '',
+          createdAtIso: addedTs > 0 ? new Date(addedTs).toISOString() : '',
           updatedAtIso: bestTs > 0 ? new Date(bestTs).toISOString() : '',
           mediaKind: 'series',
           hrefOverride: `/seriale/${encodeURIComponent(s.slug)}`,
@@ -733,8 +735,10 @@ function PublicStorefrontInner({
   const recentlyAddedMovies = useMemo(() => {
     return [...movies, ...recentSeriesCards]
       .sort((a, b) => {
-        const ta = a.updatedAtIso ? Date.parse(a.updatedAtIso) : 0;
-        const tb = b.updatedAtIso ? Date.parse(b.updatedAtIso) : 0;
+        const aIso = a.createdAtIso || a.updatedAtIso;
+        const bIso = b.createdAtIso || b.updatedAtIso;
+        const ta = aIso ? Date.parse(aIso) : 0;
+        const tb = bIso ? Date.parse(bIso) : 0;
         return tb - ta || b.year - a.year;
       })
       .slice(0, 14);
@@ -864,8 +868,10 @@ function PublicStorefrontInner({
       sorted.sort((a, b) => a.title.localeCompare(b.title, 'ro'));
     } else {
       sorted.sort((a, b) => {
-        const ta = a.updatedAtIso ? Date.parse(a.updatedAtIso) : 0;
-        const tb = b.updatedAtIso ? Date.parse(b.updatedAtIso) : 0;
+        const aIso = a.createdAtIso || a.updatedAtIso;
+        const bIso = b.createdAtIso || b.updatedAtIso;
+        const ta = aIso ? Date.parse(aIso) : 0;
+        const tb = bIso ? Date.parse(bIso) : 0;
         return tb - ta || b.year - a.year;
       });
     }

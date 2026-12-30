@@ -86,6 +86,7 @@ function toClientMovie(record: PublicMovieRecord): Movie {
     quality: record.quality || 'Full HD',
     isDubbed: Boolean(record.isDubbed),
     releaseDate: record.releaseDate || '',
+    createdAtIso: record.createdAtIso || '',
     updatedAtIso: record.updatedAtIso || '',
   };
 }

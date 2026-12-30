@@ -544,6 +544,7 @@ function AdminAppInner() {
       rating: number;
       tmdbId: string;
       status?: string;
+      createdAtIso?: string;
     }) => {
       const activeUser = auth.currentUser;
       if (!activeUser) return;
@@ -1074,6 +1075,11 @@ function AdminAppInner() {
         rating: Number(preparedData.rating) || 0,
         tmdbId: preparedData.tmdbId,
         status: preparedData.status,
+        createdAtIso: editingMovie
+          ? editingMovie.createdAt?.toDate?.()?.toISOString?.() ||
+            editingMovie.createdAtIso ||
+            undefined
+          : new Date().toISOString(),
       });
       showToast('success', successMsg);
       await loadMovies();
