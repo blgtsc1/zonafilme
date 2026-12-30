@@ -9,6 +9,7 @@ import {
   BellOff,
   Check,
   Copy,
+  Crown,
   Flame,
   Heart,
   History,
@@ -35,6 +36,7 @@ export type BottomNavTab =
   | 'home'
   | 'series'
   | 'erotic'
+  | 'premium'
   | 'chat'
   | 'genres'
   | 'top'
@@ -289,6 +291,15 @@ export function SiteHeader({
             </span>
           </Link>
           <Link
+            href="/premium"
+            className={`inline-flex items-center gap-1 transition-colors hover:text-[#f5b800] ${
+              activeNav === 'premium' ? 'text-[#f5b800] font-semibold' : ''
+            }`}
+          >
+            <Crown className="w-3.5 h-3.5 text-[#f5b800]" />
+            <span>Premium</span>
+          </Link>
+          <Link
             href="/chat"
             className={`inline-flex items-center gap-1.5 ${
               activeNav === 'chat'
@@ -427,6 +438,14 @@ export function SiteHeader({
                   <p className="text-[11px] text-[var(--zf-muted)] truncate">{user.email}</p>
                 </div>
 
+                <Link
+                  href="/premium"
+                  onClick={() => setAccountMenuOpen(false)}
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#f5b800] hover:bg-[#f5b800]/10"
+                >
+                  <Crown className="w-4 h-4" />
+                  Premium Gratuit (beneficii)
+                </Link>
                 <Link
                   href="/?view=favorites"
                   onClick={() => setAccountMenuOpen(false)}
@@ -823,6 +842,11 @@ export function SiteFooter() {
               <li>
                 <Link href="/seriale" className="hover:text-[var(--zf-accent-text)] transition-colors">
                   Seriale
+                </Link>
+              </li>
+              <li>
+                <Link href="/premium" className="hover:text-[#f5b800] transition-colors">
+                  Premium Gratuit
                 </Link>
               </li>
               <li>

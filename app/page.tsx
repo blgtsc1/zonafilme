@@ -3,6 +3,7 @@ import { PublicStorefront } from '@/components/PublicStorefront';
 import { getAllMovieStats } from '@/lib/communityStore';
 import { getLiveStatsSnapshot } from '@/lib/liveStatsStore';
 import { isEroticMovie, type Movie } from '@/lib/movieTypes';
+import { getPremiumConfig } from '@/lib/premiumConfigStore';
 import { listPublishedSeries } from '@/lib/seriesStore';
 import {
   fetchPublicCatalogServer,
@@ -100,6 +101,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
     fetchPublicCatalogServer(),
   ]);
   const initialSeries = listPublishedSeries();
+  const initialPremiumConfig = getPremiumConfig();
 
   const rawView = firstParam(params?.view);
   const initialView: 'all' | 'favorites' | 'history' =
@@ -149,6 +151,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
         initialSeries={initialSeries}
         initialLiveStats={initialLiveStats}
         initialStatsMap={statsMap}
+        initialPremiumConfig={initialPremiumConfig}
         initialView={initialView}
         initialGenre={initialGenre}
         initialQuery={initialQuery}

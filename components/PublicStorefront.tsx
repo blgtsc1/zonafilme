@@ -35,6 +35,7 @@ import {
 import type { LiveStatsSnapshot } from '@/lib/liveStatsTypes';
 import { getTmdbImageProps } from '@/lib/mediaUrl';
 import { isEroticMovie, MOVIE_GENRES, type Movie } from '@/lib/movieTypes';
+import type { PremiumConfig } from '@/lib/premiumConfigTypes';
 import type { SeriesRecord } from '@/lib/seriesTypes';
 import {
   formatDurationRo,
@@ -50,6 +51,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { LiveStatsBar } from './LiveStatsBar';
 import { MoviePosterCard } from './MoviePosterCard';
 import { PosterThumbnail } from './PosterThumbnail';
+import { PremiumScrollModal } from './PremiumScrollModal';
 import { BottomNav, type BottomNavTab, SiteFooter, SiteHeader } from './SiteChrome';
 import { useUserAuth } from './UserAuthProvider';
 
@@ -86,6 +88,7 @@ interface PublicStorefrontProps {
   initialSeries?: SeriesRecord[];
   initialLiveStats?: LiveStatsSnapshot;
   initialStatsMap?: Record<string, MovieEngagementStats>;
+  initialPremiumConfig?: PremiumConfig;
   sectionMode?: 'sfw' | 'erotic';
   initialView?: ViewMode;
   initialGenre?: string;
@@ -227,6 +230,7 @@ function PublicStorefrontInner({
   initialSeries,
   initialLiveStats,
   initialStatsMap,
+  initialPremiumConfig,
   sectionMode = 'sfw',
   initialView = 'all',
   initialGenre = 'Toate',
@@ -2198,6 +2202,19 @@ function PublicStorefrontInner({
           </Link>
         </section>
       </main>
+
+      {initialPremiumConfig && (
+        <PremiumScrollModal
+          config={initialPremiumConfig}
+          isHomeDefaultView={
+            sectionMode === 'sfw' &&
+            !isGenrePage &&
+            viewMode === 'all' &&
+            !searchQuery.trim() &&
+            activeGenre === 'Toate'
+          }
+        />
+      )}
 
       <SiteFooter />
       <BottomNav activeTab={activeNavTab} onSelectTab={handleBottomTab} />
