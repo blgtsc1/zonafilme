@@ -104,22 +104,43 @@ function getMethodAccent(type: DonationMethodType, highlighted: boolean) {
   };
 }
 
-function buildEffectiveActionUrl(rawUrl: string, selectedAmount: number | null): string {
-  if (!rawUrl) return '';
-  if (!selectedAmount || selectedAmount <= 0) return rawUrl;
+const RON_PER_EUR = 5;
+
+function ronToEurAmount(ron: number): number {
+  return Math.max(1, Math.round((ron / RON_PER_EUR) * 100) / 100);
+}
+
+function extractPayPalMeUsername(rawUrl: string): string | null {
+  if (!rawUrl) return null;
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.hostname.toLowerCase().replace(/^www\./, '') === 'paypal.me') {
-      const cleanPath = parsed.pathname.replace(/\/+$/, '');
-      const segments = cleanPath.split('/').filter(Boolean);
-      if (segments.length === 1) {
-        return `https://www.paypal.me/${segments[0]}/${selectedAmount}`;
-      }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const segments = parsed.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
+    if (host === 'paypal.me' && segments.length === 1) {
+      return segments[0];
     }
-    return rawUrl;
+    if (host === 'paypal.com' && segments.length === 2 && segments[0].toLowerCase() === 'paypalme') {
+      return segments[1];
+    }
+    return null;
   } catch {
-    return rawUrl;
+    return null;
   }
+}
+
+function isPayPalMeUrl(rawUrl: string): boolean {
+  return extractPayPalMeUsername(rawUrl) !== null;
+}
+
+function buildEffectiveActionUrl(rawUrl: string, selectedAmountRon: number | null): string {
+  if (!rawUrl) return '';
+  if (!selectedAmountRon || selectedAmountRon <= 0) return rawUrl;
+  const username = extractPayPalMeUsername(rawUrl);
+  if (username) {
+    const eur = ronToEurAmount(selectedAmountRon);
+    return `https://www.paypal.me/${username}/${eur}EUR`;
+  }
+  return rawUrl;
 }
 
 export function DonatePageClient({ initialConfig }: { initialConfig: DonationsConfig }) {
@@ -500,7 +521,11 @@ export function DonatePageClient({ initialConfig }: { initialConfig: DonationsCo
                               <MethodIcon type={method.type} className="w-4 h-4 shrink-0" />
                               <span>
                                 {method.actionLabel || `Donează prin ${method.name}`}
-                                {effectiveAmountNumber ? ` · ${effectiveAmountNumber} lei` : ''}
+                                {effectiveAmountNumber
+                                  ? method.type === 'paypal' && isPayPalMeUrl(method.actionUrl)
+                                    ? ` · ${ronToEurAmount(effectiveAmountNumber)} € (~${effectiveAmountNumber} lei)`
+                                    : ` · ${effectiveAmountNumber} lei`
+                                  : ''}
                               </span>
                               <ExternalLink className="w-4 h-4 shrink-0" />
                             </a>
