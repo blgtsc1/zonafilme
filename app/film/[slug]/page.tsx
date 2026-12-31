@@ -170,7 +170,8 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
 
   const canonicalUrl = `${SITE_URL}/film/${encodeURIComponent(movie.slug)}`;
   const primaryGenre = movie.genres.find((g) => !isEroticMovie({ genres: [g] })) || movie.genres[0] || '';
-  const stats = getAllMovieStats()[movie.slug.toLowerCase()];
+  const allStats = getAllMovieStats();
+  const stats = allStats[movie.slug.toLowerCase()];
   const ratingCount = Math.max(1, (stats?.likes || 0) + (stats?.dislikes || 0));
   const actors = (movie.cast || '')
     .split(',')
@@ -273,6 +274,7 @@ export default async function FilmDetailPage({ params }: FilmPageProps) {
         initialMovie={toPublicClientMovie(movie)}
         initialCatalog={similarMovies.map(toPublicClientMovie)}
         initialLiveStats={getLiveStatsSnapshot()}
+        initialStatsMap={allStats}
       />
     </>
   );

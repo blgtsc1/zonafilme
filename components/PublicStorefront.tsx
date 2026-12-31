@@ -216,7 +216,7 @@ function MovieRowSection({
                 movie={movie}
                 subtitleGenres={subtitleGenres}
                 badgeOverride={badgeFn ? badgeFn(movie) : undefined}
-                viewsCount={showViews ? views : undefined}
+                viewsCount={movie.mediaKind === 'series' ? (views > 0 ? views : undefined) : views}
                 rankNumber={showTopRank ? idx + 1 : undefined}
                 compactMeta
               />
@@ -2047,6 +2047,7 @@ function PublicStorefrontInner({
                           key={`alt-${movie.id}`}
                           movie={movie}
                           subtitleGenres={cleanGenres.length > 0 ? cleanGenres.slice(0, 2) : movie.genres.slice(0, 2)}
+                          viewsCount={statsMap[movie.slug.toLowerCase()]?.views ?? 0}
                         />
                       );
                     })}
@@ -2067,6 +2068,7 @@ function PublicStorefrontInner({
                       movie={movie}
                       subtitleGenres={subtitleGenres}
                       priority={idx < 5 && !showHero}
+                      viewsCount={statsMap[movie.slug.toLowerCase()]?.views ?? 0}
                     />
                   );
                 })}

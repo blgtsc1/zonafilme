@@ -103,11 +103,14 @@ export function MoviePosterCard({
             )}
           </div>
 
-          {/* Optional bottom-left views pill for Popular row */}
-          {typeof viewsCount === 'number' && viewsCount > 0 && (
-            <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-sm text-zinc-200 text-[10px] font-mono tabular-nums">
-              <Eye className="w-2.5 h-2.5 text-[#e50914]" />
-              {viewsCount}
+          {/* Bottom-left views count pill */}
+          {typeof viewsCount === 'number' && viewsCount >= 0 && (
+            <span
+              title={`${viewsCount.toLocaleString('ro-RO')} vizualizări`}
+              className="absolute bottom-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-sm text-zinc-100 text-[10px] font-mono font-semibold tabular-nums shadow"
+            >
+              <Eye className="w-3 h-3 text-[#f5b800]" />
+              {viewsCount.toLocaleString('ro-RO')}
             </span>
           )}
 

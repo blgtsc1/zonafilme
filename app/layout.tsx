@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans, Roboto } from 'next/font/google';
 import { AnalyticsTracker } from '@/components/AnalyticsTracker';
 import { AnnouncementBanner } from '@/components/AnnouncementBanner';
+import { FloatingChatWidget } from '@/components/FloatingChatWidget';
 import { FloatingDonateWidget } from '@/components/FloatingDonateWidget';
 import { PushOptInPrompt } from '@/components/PushOptInPrompt';
 import { UserAuthProvider } from '@/components/UserAuthProvider';
@@ -209,6 +210,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AnnouncementBanner initialAnnouncements={initialAnnouncements} />
           <PushOptInPrompt />
           <FloatingDonateWidget initialConfig={initialDonationsConfig} />
+          <FloatingChatWidget />
           {children}
         </UserAuthProvider>
       </body>

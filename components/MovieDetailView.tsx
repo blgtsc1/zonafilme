@@ -53,6 +53,7 @@ import {
 interface MovieDetailViewProps {
   movie: Movie;
   allMovies: Movie[];
+  statsMap?: Record<string, MovieEngagementStats>;
   initialTab?: 'watch' | 'trailer';
   onSelectMovie?: (movie: Movie) => void;
   onSelectGenre?: (genre: string) => void;
@@ -71,6 +72,7 @@ function getInitials(name: string): string {
 export function MovieDetailView({
   movie,
   allMovies,
+  statsMap,
   initialTab = 'watch',
   onSelectMovie,
   onSelectGenre,
@@ -1141,6 +1143,7 @@ export function MovieDetailView({
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3.5">
             {moreSimilar.map((item) => {
+              const itemViews = statsMap?.[item.slug.toLowerCase()]?.views ?? 0;
               const cardBody = (
                 <>
                   <div className="relative rounded-xl overflow-hidden transition-transform duration-200 group-hover:scale-[1.03]">
@@ -1150,6 +1153,13 @@ export function MovieDetailView({
                         ★ {item.rating.toFixed(1)}
                       </span>
                     )}
+                    <span
+                      title={`${itemViews.toLocaleString('ro-RO')} vizualizări`}
+                      className="absolute bottom-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-sm text-zinc-100 text-[10px] font-mono font-semibold tabular-nums shadow"
+                    >
+                      <Eye className="w-3 h-3 text-[#f5b800]" />
+                      {itemViews.toLocaleString('ro-RO')}
+                    </span>
                   </div>
                   <p className="mt-2 text-xs sm:text-sm font-semibold text-[var(--zf-text)] group-hover:text-[#f5b800] transition-colors truncate">
                     {item.title}
