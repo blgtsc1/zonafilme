@@ -23,6 +23,7 @@ export interface ExternalSubtitleTrack {
   url: string;
   label: string;
   language?: string;
+  offsetSec?: number;
 }
 
 interface HlsVideoPlayerProps {
@@ -103,6 +104,28 @@ function parseVttCues(vttText: string): VttCue[] {
   }
   cues.sort((a, b) => a.start - b.start);
   return cues;
+}
+
+function formatVttTimestamp(seconds: number): string {
+  const clamped = Math.max(0, seconds);
+  const totalMs = Math.round(clamped * 1000);
+  const hrs = Math.floor(totalMs / 3_600_000);
+  const mins = Math.floor((totalMs % 3_600_000) / 60_000);
+  const secs = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+function buildShiftedVttText(cues: VttCue[], shiftSec: number): string {
+  const lines = ['WEBVTT', ''];
+  for (const cue of cues) {
+    const start = Math.max(0, cue.start + shiftSec);
+    const end = Math.max(start + 0.05, cue.end + shiftSec);
+    lines.push(`${formatVttTimestamp(start)} --> ${formatVttTimestamp(end)}`);
+    lines.push(cue.text);
+    lines.push('');
+  }
+  return lines.join('\n');
 }
 
 function findActiveCueText(cues: VttCue[], time: number): string {
@@ -265,6 +288,10 @@ export function HlsVideoPlayer({
     url: '',
     sec: 0,
   });
+  const [nativeHlsStartState, setNativeHlsStartState] = useState<{ src: string; sec: number }>({
+    src: '',
+    sec: 0,
+  });
   const [subtitleOsdText, setSubtitleOsdText] = useState<string>('');
   const [activeCueText, setActiveCueText] = useState<string>('');
   const [subtitleSize, setSubtitleSize] = useState<'sm' | 'md' | 'lg' | 'xl'>(() => {
@@ -282,8 +309,11 @@ export function HlsVideoPlayer({
   const osdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const externalSubUrl = externalSubtitle?.url || '';
+  const defaultOffsetSec = Number.isFinite(externalSubtitle?.offsetSec)
+    ? Number(externalSubtitle?.offsetSec)
+    : 0;
   const subtitleOffsetSec =
-    subtitleOffsetState.url === externalSubUrl ? subtitleOffsetState.sec : 0;
+    subtitleOffsetState.url === externalSubUrl ? subtitleOffsetState.sec : defaultOffsetSec;
   const externalSubPreferredRef = useRef(Boolean(externalSubUrl && externalSubtitleEnabled));
 
   useEffect(() => {
@@ -301,9 +331,11 @@ export function HlsVideoPlayer({
   const adjustSubtitleOffset = useCallback(
     (delta: number, reset = false) => {
       setSubtitleOffsetState((prev) => {
-        const currentSec = prev.url === externalSubUrl ? prev.sec : 0;
+        const currentSec = prev.url === externalSubUrl ? prev.sec : defaultOffsetSec;
         const next = reset
-          ? 0
+          ? currentSec === defaultOffsetSec
+            ? 0
+            : defaultOffsetSec
           : Math.max(-600, Math.min(600, Math.round((currentSec + delta) * 10) / 10));
         showSubtitleOsd(
           next === 0
@@ -313,7 +345,7 @@ export function HlsVideoPlayer({
         return { url: externalSubUrl, sec: next };
       });
     },
-    [externalSubUrl, showSubtitleOsd]
+    [defaultOffsetSec, externalSubUrl, showSubtitleOsd]
   );
 
   const handleSubtitleSizeChange = useCallback((nextSize: 'sm' | 'md' | 'lg' | 'xl') => {
@@ -401,6 +433,15 @@ export function HlsVideoPlayer({
     : useProxy
       ? `/api/hls-proxy?url=${encodeURIComponent(src)}`
       : src;
+  const effectiveSrcRef = useRef(effectiveSrc);
+  const sourceTypeRef = useRef(sourceType);
+  useEffect(() => {
+    effectiveSrcRef.current = effectiveSrc;
+    sourceTypeRef.current = sourceType;
+  }, [effectiveSrc, sourceType]);
+  const nativeHlsStartSec =
+    nativeHlsStartState.src === effectiveSrc ? nativeHlsStartState.sec : 0;
+  const totalCueShiftSec = nativeHlsStartSec + subtitleOffsetSec;
 
   // Wait briefly for client localStorage resume position before loading segment 0 so we don't
   // waste megabytes fetching 00:00 when the viewer is resuming at e.g. 02:04.
@@ -789,6 +830,13 @@ export function HlsVideoPlayer({
       const dur = Number.isFinite(video.duration) ? video.duration : 0;
       setDuration(dur);
       if (dur > 0) onDurationDetectedRef.current?.(dur);
+      // Native Safari HLS (iPhone/iPad) preserves non-zero MPEG-TS initial PTS (e.g. 1.46s)
+      if (!hlsRef.current && sourceTypeRef.current === 'hls' && video.seekable.length > 0) {
+        const s0 = video.seekable.start(0);
+        if (Number.isFinite(s0) && s0 > 0.05 && s0 < 30) {
+          setNativeHlsStartState({ src: effectiveSrcRef.current, sec: s0 });
+        }
+      }
       const initialSeek = initialTimeSecRef.current;
       if (
         !hasAppliedInitialSeekRef.current &&
@@ -1160,6 +1208,31 @@ export function HlsVideoPlayer({
     }
   }, [isExternalSubActive, subtitles.length]);
 
+  // Keep native iOS fullscreen <track> synchronized with MPEG-TS start offset & user/admin offset
+  useEffect(() => {
+    const trackEl = nativeTrackRef.current;
+    if (!trackEl || !externalSubUrl) return;
+
+    if (activeExternalCues.length === 0 || Math.abs(totalCueShiftSec) < 0.01) {
+      if (trackEl.getAttribute('src') !== externalSubUrl) {
+        trackEl.src = externalSubUrl;
+      }
+      return;
+    }
+
+    const blob = new Blob([buildShiftedVttText(activeExternalCues, totalCueShiftSec)], {
+      type: 'text/vtt;charset=utf-8',
+    });
+    const blobUrl = URL.createObjectURL(blob);
+    trackEl.src = blobUrl;
+    if (isNativeIosFsRef.current && externalSubPreferredRef.current && trackEl.track) {
+      trackEl.track.mode = 'showing';
+    }
+    return () => {
+      URL.revokeObjectURL(blobUrl);
+    };
+  }, [activeExternalCues, externalSubUrl, totalCueShiftSec]);
+
   // High-precision 60fps subtitle clock without React re-render spam:
   // checks video.currentTime every frame via O(log n) lookup and ONLY triggers a React state
   // update when the displayed subtitle line actually changes.
@@ -1174,7 +1247,7 @@ export function HlsVideoPlayer({
 
     const syncCueNow = () => {
       const video = videoRef.current;
-      const t = (video ? video.currentTime : 0) - subtitleOffsetSec;
+      const t = (video ? video.currentTime : 0) - totalCueShiftSec;
       const next = findActiveCueText(activeExternalCues, t);
       if (next !== lastCueTextRef.current) {
         lastCueTextRef.current = next;
@@ -1203,7 +1276,7 @@ export function HlsVideoPlayer({
       window.cancelAnimationFrame(rafId);
       video?.removeEventListener('seeked', syncCueNow);
     };
-  }, [isPlaying, isExternalSubActive, activeExternalCues, subtitleOffsetSec]);
+  }, [isPlaying, isExternalSubActive, activeExternalCues, totalCueShiftSec]);
 
   const displayedCueText = isExternalSubActive ? activeCueText : '';
 
