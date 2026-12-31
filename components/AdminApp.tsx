@@ -33,7 +33,9 @@ import {
   createMovie,
   deleteMovie,
   fetchAllMovies,
+  mergeMoviesIntoServer,
   toggleMovieStatus,
+  tryRecoverFromFirestoreOnce,
   updateMovie,
 } from '@/lib/movieService';
 import { isEroticMovie, MOVIE_CONSTRAINTS, type Movie, type MovieFormData } from '@/lib/movieTypes';
@@ -454,9 +456,26 @@ function AdminAppInner() {
               .catch(() => undefined);
             setMoviesLoading(true);
             fetchAllMovies()
-              .then((list) => {
+              .then(async (list) => {
                 if (!active) return;
                 setMovies(list);
+                // Best-effort silent recovery of any legacy Firestore movies missing from local VPS store
+                const localSlugs = new Set(list.map((m) => m.slug.toLowerCase()));
+                const legacy = await tryRecoverFromFirestoreOnce();
+                if (!active || legacy.length === 0) return;
+                const missing = legacy.filter(
+                  (m) => m.slug && !localSlugs.has(m.slug.toLowerCase())
+                );
+                if (missing.length > 0) {
+                  const merged = await mergeMoviesIntoServer(missing).catch(() => null);
+                  if (active && merged && merged.added > 0) {
+                    setMovies(merged.movies);
+                    showToast(
+                      'success',
+                      `S-au recuperat și mutat pe VPS ${merged.added} filme din Firestore!`
+                    );
+                  }
+                }
               })
               .catch((err) => {
                 if (!active) return;

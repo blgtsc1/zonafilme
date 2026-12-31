@@ -425,9 +425,7 @@ function PublicStorefrontInner({
         setAllMovies(list.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
         return;
       }
-      const { fetchPublishedMovies } = await import('@/lib/publicMovieService');
-      const fallback = await fetchPublishedMovies();
-      setAllMovies(fallback.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
+      setError('Nu s-au putut încărca filmele momentan. Încearcă să reîncarci pagina.');
     } catch {
       setError('Nu s-au putut încărca filmele momentan. Încearcă să reîncarci pagina.');
     } finally {
@@ -451,11 +449,7 @@ function PublicStorefrontInner({
           if (!active) return;
           if (Array.isArray(data?.movies) && data.movies.length > 0) {
             setAllMovies(data.movies.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
-            return;
           }
-          const { fetchPublishedMovies } = await import('@/lib/publicMovieService');
-          const list = await fetchPublishedMovies();
-          if (active) setAllMovies(list.map((m) => ({ ...m, title: formatDisplayTitle(m.title, m.year) })));
         })
         .catch(() => {
           if (active) {

@@ -333,7 +333,11 @@ export async function requireAdminOrSecret(req: NextRequest): Promise<AdminAuthR
     )
       .trim()
       .toLowerCase();
-    const configuredAdminUid = (process.env.NEXT_PUBLIC_ADMIN_UID || '').trim();
+    const configuredAdminUid = (
+      process.env.ADMIN_UID ||
+      process.env.NEXT_PUBLIC_ADMIN_UID ||
+      ''
+    ).trim();
 
     let isAdmin = false;
     if (configuredAdminUid && uid === configuredAdminUid) {

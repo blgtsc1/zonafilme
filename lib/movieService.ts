@@ -1,33 +1,65 @@
 'use client';
 
 import type { User } from 'firebase/auth';
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import { BOOTSTRAPPED_ADMIN_EMAIL, CONFIGURED_ADMIN_UID, db } from './firebase';
-import { handleFirestoreError, OperationType } from './firestoreErrors';
-import {
-  generateSlug,
-  MOVIE_CONSTRAINTS,
-  type Movie,
-  type MovieFormData,
-  type MovieStatus,
-} from './movieTypes';
+import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, CONFIGURED_ADMIN_UID, db } from './firebase';
+import type { Movie, MovieFormData, MovieStatus } from './movieTypes';
 
 export interface AdminCheckResult {
   isAdmin: boolean;
   reason?: 'not-admin' | 'unverified-email';
+}
+
+interface StoredMovieDto {
+  id: string;
+  title: string;
+  slug: string;
+  year: number;
+  genres: string[];
+  duration: number;
+  description: string;
+  cast: string;
+  posterUrl: string;
+  trailerUrl: string;
+  watchUrl: string;
+  rating: number;
+  status: MovieStatus;
+  tmdbId: string;
+  createdBy: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+function dtoToMovie(dto: StoredMovieDto): Movie {
+  return {
+    id: String(dto.id || ''),
+    title: String(dto.title || ''),
+    slug: String(dto.slug || ''),
+    year: Number(dto.year || 0),
+    genres: Array.isArray(dto.genres) ? dto.genres.map(String) : [],
+    duration: Number(dto.duration || 0),
+    description: String(dto.description || ''),
+    cast: String(dto.cast || ''),
+    posterUrl: String(dto.posterUrl || ''),
+    trailerUrl: String(dto.trailerUrl || ''),
+    watchUrl: String(dto.watchUrl || ''),
+    rating: Number(dto.rating || 0),
+    status: dto.status === 'publicat' ? 'publicat' : 'ciorna',
+    tmdbId: String(dto.tmdbId || ''),
+    createdBy: String(dto.createdBy || ''),
+    createdAt: null,
+    updatedAt: null,
+    createdAtIso: dto.createdAtIso || '',
+    updatedAtIso: dto.updatedAtIso || '',
+  };
+}
+
+async function getAdminBearerToken(): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Sesiunea de administrare a expirat. Autentifică-te din nou.');
+  }
+  return user.getIdToken();
 }
 
 export async function checkAdminAccess(user: User): Promise<AdminCheckResult> {
@@ -35,12 +67,10 @@ export async function checkAdminAccess(user: User): Promise<AdminCheckResult> {
     return { isAdmin: false, reason: 'unverified-email' };
   }
 
-  // If explicit NEXT_PUBLIC_ADMIN_UID is configured, enforce exact UID match first
   if (CONFIGURED_ADMIN_UID && user.uid !== CONFIGURED_ADMIN_UID) {
     return { isAdmin: false, reason: 'not-admin' };
   }
 
-  // Bootstrapped admin email configured via NEXT_PUBLIC_ADMIN_EMAIL
   if (
     BOOTSTRAPPED_ADMIN_EMAIL &&
     user.email &&
@@ -49,23 +79,176 @@ export async function checkAdminAccess(user: User): Promise<AdminCheckResult> {
     return { isAdmin: true };
   }
 
-  // Check Firestore /admins/{uid} document
-  const adminDocPath = `admins/${user.uid}`;
   try {
-    const snap = await getDoc(doc(db, 'admins', user.uid));
-    if (snap.exists()) {
+    const token = await user.getIdToken();
+    const res = await fetch('/api/admin/status', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    });
+    if (res.ok) {
       return { isAdmin: true };
     }
     return { isAdmin: false, reason: 'not-admin' };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, adminDocPath);
+  } catch {
+    return { isAdmin: false, reason: 'not-admin' };
   }
 }
 
 export async function fetchAllMovies(): Promise<Movie[]> {
-  const path = 'movies';
+  const token = await getAdminBearerToken();
+  const res = await fetch('/api/admin/movies', {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => null)) as {
+    movies?: StoredMovieDto[];
+    error?: string;
+  } | null;
+  if (!res.ok) {
+    throw new Error(data?.error || 'Nu s-a putut încărca lista de filme de pe server.');
+  }
+  return Array.isArray(data?.movies) ? data.movies.map(dtoToMovie) : [];
+}
+
+export async function isSlugUnique(slug: string, excludeMovieId?: string): Promise<boolean> {
+  const token = await getAdminBearerToken();
+  const res = await fetch('/api/admin/movies', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ action: 'check_slug', slug, excludeId: excludeMovieId }),
+  });
+  if (!res.ok) return true;
+  const data = (await res.json().catch(() => null)) as { unique?: boolean } | null;
+  return Boolean(data?.unique);
+}
+
+export async function createMovie(data: MovieFormData, _adminUid: string): Promise<string> {
+  void _adminUid;
+  const token = await getAdminBearerToken();
+  const res = await fetch('/api/admin/movies', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ action: 'create', data }),
+  });
+  const payload = (await res.json().catch(() => null)) as {
+    id?: string;
+    error?: string;
+  } | null;
+  if (!res.ok || !payload?.id) {
+    throw new Error(payload?.error || 'Nu s-a putut adăuga filmul pe server.');
+  }
+  return payload.id;
+}
+
+export async function updateMovie(movieId: string, data: MovieFormData): Promise<void> {
+  const token = await getAdminBearerToken();
+  const res = await fetch('/api/admin/movies', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ action: 'update', id: movieId, data }),
+  });
+  const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok) {
+    throw new Error(payload?.error || 'Nu s-a putut actualiza filmul pe server.');
+  }
+}
+
+export async function toggleMovieStatus(movieId: string, nextStatus: MovieStatus): Promise<void> {
+  const token = await getAdminBearerToken();
+  const res = await fetch('/api/admin/movies', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ action: 'toggle_status', id: movieId, status: nextStatus }),
+  });
+  const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok) {
+    throw new Error(payload?.error || 'Nu s-a putut modifica statusul filmului.');
+  }
+}
+
+export async function deleteMovie(movieId: string): Promise<void> {
+  const token = await getAdminBearerToken();
+  const res = await fetch('/api/admin/movies', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ action: 'delete', id: movieId }),
+  });
+  const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok) {
+    throw new Error(payload?.error || 'Nu s-a putut șterge filmul.');
+  }
+}
+
+export async function mergeMoviesIntoServer(movies: Movie[]): Promise<{
+  added: number;
+  total: number;
+  movies: Movie[];
+}> {
+  const token = await getAdminBearerToken();
+  const payloadMovies = movies.map((m) => ({
+    id: m.id,
+    title: m.title,
+    slug: m.slug,
+    year: m.year,
+    genres: m.genres,
+    duration: m.duration,
+    description: m.description,
+    cast: m.cast,
+    posterUrl: m.posterUrl,
+    trailerUrl: m.trailerUrl,
+    watchUrl: m.watchUrl,
+    rating: m.rating,
+    status: m.status,
+    tmdbId: m.tmdbId,
+    createdBy: m.createdBy,
+    createdAtIso: m.createdAt?.toDate?.()?.toISOString?.() || m.createdAtIso || '',
+    updatedAtIso: m.updatedAt?.toDate?.()?.toISOString?.() || m.updatedAtIso || '',
+  }));
+  const res = await fetch('/api/admin/movies', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ action: 'merge_import', movies: payloadMovies }),
+  });
+  const data = (await res.json().catch(() => null)) as {
+    added?: number;
+    total?: number;
+    movies?: StoredMovieDto[];
+    error?: string;
+  } | null;
+  if (!res.ok) {
+    throw new Error(data?.error || 'Nu s-au putut importa filmele lipsă.');
+  }
+  return {
+    added: Number(data?.added) || 0,
+    total: Number(data?.total) || 0,
+    movies: Array.isArray(data?.movies) ? data.movies.map(dtoToMovie) : [],
+  };
+}
+
+/**
+ * Best-effort one-time recovery from legacy Firestore (returns [] silently on 429/error).
+ */
+export async function tryRecoverFromFirestoreOnce(): Promise<Movie[]> {
   try {
-    const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(200));
+    const q = query(collection(db, 'movies'), orderBy('updatedAt', 'desc'), limit(250));
     const snapshot = await getDocs(q);
     return snapshot.docs.map((docSnap) => {
       const data = docSnap.data();
@@ -87,131 +270,11 @@ export async function fetchAllMovies(): Promise<Movie[]> {
         createdBy: String(data.createdBy || ''),
         createdAt: data.createdAt ?? null,
         updatedAt: data.updatedAt ?? null,
+        createdAtIso: data.createdAt?.toDate?.()?.toISOString?.() || '',
+        updatedAtIso: data.updatedAt?.toDate?.()?.toISOString?.() || '',
       };
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function isSlugUnique(slug: string, excludeMovieId?: string): Promise<boolean> {
-  const path = 'movies';
-  try {
-    const q = query(collection(db, path), where('slug', '==', slug), limit(2));
-    const snapshot = await getDocs(q);
-    if (snapshot.empty) return true;
-    return snapshot.docs.every((d) => d.id === excludeMovieId);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-function buildSanitizedMovieFields(data: MovieFormData) {
-  const title = data.title.trim().slice(0, MOVIE_CONSTRAINTS.TITLE_MAX);
-  const slug = generateSlug(title);
-  const year = Math.min(
-    MOVIE_CONSTRAINTS.YEAR_MAX,
-    Math.max(MOVIE_CONSTRAINTS.YEAR_MIN, Math.trunc(Number(data.year)))
-  );
-  const genres = Array.from(
-    new Set(data.genres.map((g) => g.trim().slice(0, 40)).filter(Boolean))
-  ).slice(0, MOVIE_CONSTRAINTS.GENRES_MAX);
-
-  const rawDuration = data.duration.trim() ? Math.trunc(Number(data.duration)) : 0;
-  const duration = Math.min(
-    MOVIE_CONSTRAINTS.DURATION_MAX,
-    Math.max(MOVIE_CONSTRAINTS.DURATION_MIN, Number.isNaN(rawDuration) ? 0 : rawDuration)
-  );
-
-  const rawRating = data.rating.trim() ? Number(data.rating.replace(',', '.')) : 0;
-  const rating = Number.isNaN(rawRating)
-    ? 0
-    : Math.round(
-        Math.min(MOVIE_CONSTRAINTS.RATING_MAX, Math.max(MOVIE_CONSTRAINTS.RATING_MIN, rawRating)) *
-          10
-      ) / 10;
-
-  const cleanTmdbId = data.tmdbId.replace(/\D/g, '').slice(0, MOVIE_CONSTRAINTS.TMDB_ID_MAX);
-
-  return {
-    title,
-    slug,
-    year,
-    genres,
-    duration,
-    description: data.description.trim().slice(0, MOVIE_CONSTRAINTS.DESCRIPTION_MAX),
-    cast: data.cast.trim().slice(0, MOVIE_CONSTRAINTS.CAST_MAX),
-    posterUrl: data.posterUrl.trim().slice(0, MOVIE_CONSTRAINTS.URL_MAX),
-    trailerUrl: data.trailerUrl.trim().slice(0, MOVIE_CONSTRAINTS.URL_MAX),
-    watchUrl: data.watchUrl.trim().slice(0, MOVIE_CONSTRAINTS.URL_MAX),
-    rating,
-    status: (data.status === 'publicat' ? 'publicat' : 'ciorna') as MovieStatus,
-    tmdbId: cleanTmdbId,
-  };
-}
-
-export async function createMovie(data: MovieFormData, adminUid: string): Promise<string> {
-  const sanitized = buildSanitizedMovieFields(data);
-
-  const unique = await isSlugUnique(sanitized.slug);
-  if (!unique) {
-    throw new Error(
-      `Există deja un film cu slug-ul „${sanitized.slug}”. Modifică titlul pentru a genera un slug unic.`
-    );
-  }
-
-  const path = 'movies';
-  try {
-    const docRef = await addDoc(collection(db, path), {
-      ...sanitized,
-      createdBy: adminUid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return docRef.id;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export async function updateMovie(movieId: string, data: MovieFormData): Promise<void> {
-  const sanitized = buildSanitizedMovieFields(data);
-
-  const unique = await isSlugUnique(sanitized.slug, movieId);
-  if (!unique) {
-    throw new Error(
-      `Există deja un alt film cu slug-ul „${sanitized.slug}”. Modifică titlul pentru a păstra un slug unic.`
-    );
-  }
-
-  const path = `movies/${movieId}`;
-  try {
-    await updateDoc(doc(db, 'movies', movieId), {
-      ...sanitized,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export async function toggleMovieStatus(movieId: string, nextStatus: MovieStatus): Promise<void> {
-  const path = `movies/${movieId}`;
-  try {
-    await updateDoc(doc(db, 'movies', movieId), {
-      status: nextStatus,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export async function deleteMovie(movieId: string): Promise<void> {
-  const path = `movies/${movieId}`;
-  try {
-    await deleteDoc(doc(db, 'movies', movieId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+  } catch {
+    return [];
   }
 }
