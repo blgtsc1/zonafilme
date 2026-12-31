@@ -159,12 +159,12 @@ export function invalidatePublicCatalogCache(): void {
   }
 }
 
-export function upsertCatalogMovieSnapshot(
-  movie: Omit<
-    PublicMovieRecord,
-    'backdropUrl' | 'hasSubtitle' | 'country' | 'audioLanguage' | 'quality' | 'isDubbed' | 'releaseDate'
-  > & { status?: string; createdAtIso?: string }
-): void {
+export type CatalogMovieSnapshotInput = Omit<
+  PublicMovieRecord,
+  'backdropUrl' | 'hasSubtitle' | 'country' | 'audioLanguage' | 'quality' | 'isDubbed' | 'releaseDate'
+> & { status?: string; createdAtIso?: string };
+
+export function upsertCatalogMovieSnapshot(movie: CatalogMovieSnapshotInput): void {
   const existing = ensureHydratedCache() ?? { movies: [], genres: [], fetchedAt: 0 };
   const slugLower = movie.slug.trim().toLowerCase();
   const prev = existing.movies.find(
@@ -216,6 +216,92 @@ export function upsertCatalogMovieSnapshot(
   };
   catalogCache = updated;
   writeDiskCache(updated);
+}
+
+export function removeCatalogMovieSnapshot(target: { id?: string; slug?: string }): void {
+  const existing = ensureHydratedCache();
+  if (!existing || existing.movies.length === 0) return;
+  const slugLower = (target.slug || '').trim().toLowerCase();
+  const id = (target.id || '').trim();
+  const nextMovies = existing.movies.filter(
+    (m) => (!slugLower || m.slug.toLowerCase() !== slugLower) && (!id || m.id !== id)
+  );
+  const updated: CatalogCache = {
+    movies: nextMovies,
+    genres: computeGenresFromMovies(nextMovies),
+    fetchedAt: Date.now(),
+    lastFirestoreAttemptAt: existing.lastFirestoreAttemptAt || 0,
+  };
+  catalogCache = updated;
+  writeDiskCache(updated);
+}
+
+export function syncCatalogMoviesSnapshot(items: CatalogMovieSnapshotInput[]): number {
+  const existing = ensureHydratedCache();
+  const prevBySlug = new Map<string, PublicMovieRecord>();
+  for (const m of existing?.movies || []) {
+    prevBySlug.set(m.slug.toLowerCase(), m);
+  }
+
+  const dedup = new Map<string, PublicMovieRecord>();
+  const nowIso = new Date().toISOString();
+
+  for (const movie of items) {
+    if (movie.status === 'ciorna') continue;
+    const slug = String(movie.slug || '').trim();
+    const title = String(movie.title || '').trim();
+    if (!slug || !title) continue;
+    const key = slug.toLowerCase();
+    const prev = prevBySlug.get(key);
+    const candidate: PublicMovieRecord = {
+      id: String(movie.id || prev?.id || slug),
+      title,
+      slug,
+      year: Math.trunc(Number(movie.year) || 0),
+      genres: Array.isArray(movie.genres) ? movie.genres.map(String).filter(Boolean) : [],
+      duration: Math.trunc(Number(movie.duration) || 0),
+      description: String(movie.description || ''),
+      cast: String(movie.cast || ''),
+      posterUrl: String(movie.posterUrl || ''),
+      trailerUrl: String(movie.trailerUrl || ''),
+      watchUrl: String(movie.watchUrl || ''),
+      rating: Number(movie.rating) || 0,
+      tmdbId: String(movie.tmdbId || ''),
+      createdAtIso: movie.createdAtIso || prev?.createdAtIso || prev?.updatedAtIso || nowIso,
+      updatedAtIso: movie.updatedAtIso || prev?.updatedAtIso || nowIso,
+      backdropUrl: prev?.backdropUrl || '',
+      hasSubtitle: prev?.hasSubtitle || false,
+      country: prev?.country || '',
+      audioLanguage: prev?.audioLanguage || 'Engleză',
+      quality: prev?.quality || 'Full HD',
+      isDubbed: prev?.isDubbed || false,
+      releaseDate: prev?.releaseDate || '',
+    };
+    const existingEntry = dedup.get(key);
+    if (
+      !existingEntry ||
+      Date.parse(candidate.updatedAtIso) >= Date.parse(existingEntry.updatedAtIso)
+    ) {
+      dedup.set(key, candidate);
+    }
+  }
+
+  const nextMovies = Array.from(dedup.values()).sort(
+    (a, b) =>
+      Date.parse(b.createdAtIso || b.updatedAtIso) -
+      Date.parse(a.createdAtIso || a.updatedAtIso)
+  );
+  if (nextMovies.length === 0) return 0;
+
+  const updated: CatalogCache = {
+    movies: nextMovies,
+    genres: computeGenresFromMovies(nextMovies),
+    fetchedAt: Date.now(),
+    lastFirestoreAttemptAt: existing?.lastFirestoreAttemptAt || 0,
+  };
+  catalogCache = updated;
+  writeDiskCache(updated);
+  return nextMovies.length;
 }
 
 function readString(fields: Record<string, FirestoreFieldValue>, key: string): string {

@@ -3,7 +3,10 @@ import { getMovieExtrasMap, upsertMovieExtra, type MovieQuality } from '@/lib/mo
 import { requireAdminOrSecret } from '@/lib/serverAuth';
 import {
   invalidatePublicCatalogCache,
+  removeCatalogMovieSnapshot,
+  syncCatalogMoviesSnapshot,
   upsertCatalogMovieSnapshot,
+  type CatalogMovieSnapshotInput,
 } from '@/lib/serverCatalog';
 
 export const runtime = 'nodejs';
@@ -32,24 +35,9 @@ export async function POST(req: NextRequest) {
     isDubbed?: boolean;
     releaseDate?: string;
     invalidateOnly?: boolean;
-    movieSnapshot?: {
-      id: string;
-      title: string;
-      slug: string;
-      year: number;
-      genres: string[];
-      duration: number;
-      description: string;
-      cast: string;
-      posterUrl: string;
-      trailerUrl: string;
-      watchUrl: string;
-      rating: number;
-      tmdbId: string;
-      status?: string;
-      createdAtIso?: string;
-      updatedAtIso?: string;
-    };
+    movieSnapshot?: CatalogMovieSnapshotInput;
+    removeMovie?: { id?: string; slug?: string };
+    catalogSync?: CatalogMovieSnapshotInput[];
   };
   try {
     body = (await req.json()) as typeof body;
@@ -63,6 +51,16 @@ export async function POST(req: NextRequest) {
       createdAtIso: body.movieSnapshot.createdAtIso || undefined,
       updatedAtIso: body.movieSnapshot.updatedAtIso || new Date().toISOString(),
     });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (Array.isArray(body.catalogSync) && body.catalogSync.length > 0) {
+    const syncedCount = syncCatalogMoviesSnapshot(body.catalogSync);
+    return NextResponse.json({ ok: true, syncedCount });
+  }
+
+  if (body.removeMovie && (body.removeMovie.id || body.removeMovie.slug)) {
+    removeCatalogMovieSnapshot(body.removeMovie);
     return NextResponse.json({ ok: true });
   }
 
@@ -84,6 +82,5 @@ export async function POST(req: NextRequest) {
     isDubbed: body.isDubbed,
     releaseDate: body.releaseDate,
   });
-  invalidatePublicCatalogCache();
   return NextResponse.json({ ok: true, record });
 }
