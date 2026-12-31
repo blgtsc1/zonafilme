@@ -1,5 +1,6 @@
 'use client';
 
+import { auth } from './firebase';
 import type { LiveStatsAction, LiveStatsSnapshot } from './liveStatsTypes';
 
 export type { LiveStatsAction, LiveStatsSnapshot };
@@ -84,19 +85,33 @@ export async function sendLiveStatsAction(params: {
     return null;
   }
 
+  let bearerToken: string | null = null;
+  try {
+    if (auth.currentUser) {
+      bearerToken = await auth.currentUser.getIdToken();
+    }
+  } catch {
+    bearerToken = null;
+  }
+
   const payload = {
     action: params.action,
     visitorId: getOrCreateVisitorId(),
     sessionId: getOrCreateSessionId(),
     slug: params.slug || undefined,
     title: params.title || undefined,
+    path: pathname,
+    authChecked: true,
     webdriver: Boolean((navigator as Navigator & { webdriver?: boolean }).webdriver),
   };
 
   try {
     const res = await fetch('/api/live-stats', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {}),
+      },
       body: JSON.stringify(payload),
       keepalive: true,
       credentials: 'omit',
@@ -130,6 +145,7 @@ export function sendLiveStatsBeacon(params: {
     sessionId: getOrCreateSessionId(),
     slug: params.slug || undefined,
     title: params.title || undefined,
+    path: pathname,
     webdriver: Boolean((navigator as Navigator & { webdriver?: boolean }).webdriver),
   });
 

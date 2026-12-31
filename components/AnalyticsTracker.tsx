@@ -4,9 +4,12 @@ import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { trackAnalyticsEvent } from '@/lib/analyticsClient';
 import { sendLiveStatsAction, sendLiveStatsBeacon } from '@/lib/liveStatsClient';
+import { useUserAuth } from './UserAuthProvider';
 
 export function AnalyticsTracker() {
   const pathname = usePathname() || '/';
+  const { user } = useUserAuth();
+  const userUid = user?.uid || '';
   const lastPathRef = useRef<string>('');
 
   // Track initial load and route changes (skips /admin automatically)
@@ -23,13 +26,13 @@ export function AnalyticsTracker() {
     }
   }, [pathname]);
 
-  // Lightweight visibility-aware heartbeat for real-time Online count & session duration
+  // Lightweight visibility-aware heartbeat for real-time Online count, identity & session duration
   useEffect(() => {
     if (!pathname || pathname.startsWith('/admin') || pathname.startsWith('/api')) {
       return;
     }
 
-    // Immediate live presence ping so the live stats bar updates right away
+    // Immediate live presence ping so the live stats bar & admin live monitor update right away
     void sendLiveStatsAction({ action: 'presence' });
 
     let beatCount = 0;
@@ -68,7 +71,7 @@ export function AnalyticsTracker() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
     };
-  }, [pathname]);
+  }, [pathname, userUid]);
 
   return null;
 }

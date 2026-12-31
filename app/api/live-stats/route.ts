@@ -4,7 +4,7 @@ import {
   recordLiveStatsEvent,
   type LiveStatsAction,
 } from '@/lib/liveStatsStore';
-import { checkRateLimit, extractClientIp } from '@/lib/serverAuth';
+import { checkRateLimit, extractClientIp, verifyFirebaseUser } from '@/lib/serverAuth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -71,12 +71,25 @@ export async function POST(req: NextRequest) {
     typeof body.action === 'string' ? (body.action.trim() as LiveStatsAction) : 'presence';
   const action: LiveStatsAction = VALID_ACTIONS.has(rawAction) ? rawAction : 'presence';
 
+  let authUser = null;
+  const authHeader = (req.headers.get('authorization') || '').trim();
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    authUser = await verifyFirebaseUser(req);
+  }
+
   const snapshot = recordLiveStatsEvent({
     action,
     sessionId: typeof body.sessionId === 'string' ? body.sessionId : undefined,
     visitorId: typeof body.visitorId === 'string' ? body.visitorId : undefined,
     slug: typeof body.slug === 'string' ? body.slug : undefined,
     title: typeof body.title === 'string' ? body.title : undefined,
+    path: typeof body.path === 'string' ? body.path : undefined,
+    userUid: authUser?.uid ?? null,
+    userName: authUser
+      ? authUser.displayName || authUser.email.split('@')[0] || 'Utilizator'
+      : null,
+    userEmail: authUser?.email ?? null,
+    hasAuthContext: body.authChecked === true,
     ip,
     userAgent: req.headers.get('user-agent') || '',
     webdriver: body.webdriver === true,

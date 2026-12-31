@@ -205,8 +205,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         suppressHydrationWarning
         className="font-sans antialiased selection:bg-[#f5b800]/30 selection:text-amber-100"
       >
-        <AnalyticsTracker />
         <UserAuthProvider>
+          <AnalyticsTracker />
           <AnnouncementBanner initialAnnouncements={initialAnnouncements} />
           <PushOptInPrompt />
           <FloatingDonateWidget initialConfig={initialDonationsConfig} />

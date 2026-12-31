@@ -12,11 +12,44 @@ export type { LiveStatsAction, LiveStatsSnapshot, WatchingMovieItem };
 interface LivePresenceSession {
   sessionId: string;
   visitorId: string;
+  ip: string;
+  startedAt: number;
   lastSeenAt: number;
+  path: string;
+  device: string;
+  userUid: string | null;
+  userName: string | null;
+  userEmail: string | null;
   watchingSlug: string | null;
   watchingTitle: string | null;
   watchingStartedAt: number;
   watchingLastPingAt: number;
+}
+
+export interface ActiveLiveUserRow {
+  sessionId: string;
+  ip: string;
+  isRegistered: boolean;
+  userUid: string | null;
+  userName: string | null;
+  userEmail: string | null;
+  path: string;
+  watchingSlug: string | null;
+  watchingTitle: string | null;
+  watchingDurationSec: number;
+  device: string;
+  startedAt: number;
+  lastSeenAt: number;
+  durationSec: number;
+}
+
+export interface AdminLiveUsersSnapshot {
+  onlineCount: number;
+  registeredCount: number;
+  guestCount: number;
+  watchingCount: number;
+  updatedAt: number;
+  users: ActiveLiveUserRow[];
 }
 
 interface PersistedDailyStats {
@@ -232,6 +265,35 @@ function sanitizeTitle(raw: string | undefined): string {
     .slice(0, 140);
 }
 
+function sanitizePath(raw: string | undefined): string {
+  const cleaned = String(raw || '').trim().split('?')[0].slice(0, 180);
+  if (!cleaned || !cleaned.startsWith('/')) return '/';
+  return cleaned;
+}
+
+function parseDeviceLabel(ua: string): string {
+  const s = String(ua || '').toLowerCase();
+  let os = 'Necunoscut';
+  if (s.includes('playstation 4') || s.includes('zonafilme-ps4')) return 'PlayStation 4';
+  if (s.includes('tizen') || s.includes('zonafilme-samsungtv')) return 'Samsung TV (Tizen)';
+  if (s.includes('webos')) return 'LG Smart TV';
+  if (s.includes('iphone')) os = 'iPhone';
+  else if (s.includes('ipad')) os = 'iPad';
+  else if (s.includes('android')) os = 'Android';
+  else if (s.includes('windows')) os = 'Windows';
+  else if (s.includes('mac os x') || s.includes('macintosh')) os = 'macOS';
+  else if (s.includes('linux')) os = 'Linux';
+
+  let browser = '';
+  if (s.includes('edg/') || s.includes('edga/') || s.includes('edgios/')) browser = 'Edge';
+  else if (s.includes('opr/') || s.includes('opera')) browser = 'Opera';
+  else if (s.includes('crios/') || s.includes('chrome/')) browser = 'Chrome';
+  else if (s.includes('fxios/') || s.includes('firefox/')) browser = 'Firefox';
+  else if (s.includes('safari/')) browser = 'Safari';
+
+  return browser ? `${os} · ${browser}` : os;
+}
+
 export function isBotClient(userAgent: string, webdriver?: boolean): boolean {
   if (webdriver) return true;
   const ua = String(userAgent || '').trim();
@@ -245,6 +307,11 @@ export interface RecordLiveEventInput {
   visitorId?: string;
   slug?: string;
   title?: string;
+  path?: string;
+  userUid?: string | null;
+  userName?: string | null;
+  userEmail?: string | null;
+  hasAuthContext?: boolean;
   ip: string;
   userAgent: string;
   webdriver?: boolean;
@@ -267,21 +334,43 @@ export function recordLiveStatsEvent(input: RecordLiveEventInput): LiveStatsSnap
     return getLiveStatsSnapshot();
   }
 
+  const nextPath = input.path ? sanitizePath(input.path) : undefined;
+  const device = parseDeviceLabel(input.userAgent);
+
   let session = rt.sessions.get(sessionId);
   if (!session) {
     session = {
       sessionId,
       visitorId,
+      ip: String(input.ip || 'unknown').slice(0, 64),
+      startedAt: now,
       lastSeenAt: now,
+      path: nextPath || '/',
+      device,
+      userUid: input.userUid || null,
+      userName: input.userName ? sanitizeTitle(input.userName).slice(0, 80) : null,
+      userEmail: input.userEmail ? String(input.userEmail).trim().slice(0, 120) : null,
       watchingSlug: null,
       watchingTitle: null,
       watchingStartedAt: 0,
       watchingLastPingAt: 0,
     };
     rt.sessions.set(sessionId, session);
+  } else {
+    session.lastSeenAt = now;
+    if (input.ip && input.ip !== 'unknown') session.ip = String(input.ip).slice(0, 64);
+    if (device && device !== 'Necunoscut') session.device = device;
+    if (nextPath) session.path = nextPath;
+    if (input.userUid) {
+      session.userUid = input.userUid;
+      session.userName = input.userName ? sanitizeTitle(input.userName).slice(0, 80) : session.userName;
+      session.userEmail = input.userEmail ? String(input.userEmail).trim().slice(0, 120) : session.userEmail;
+    } else if (input.hasAuthContext) {
+      session.userUid = null;
+      session.userName = null;
+      session.userEmail = null;
+    }
   }
-
-  session.lastSeenAt = now;
 
   if (input.action === 'watch_start' || input.action === 'watch_ping') {
     const slug = sanitizeSlug(input.slug);
@@ -370,5 +459,64 @@ export function getLiveStatsSnapshot(): LiveStatsSnapshot {
     watchingNow,
     watchingMovies,
     updatedAt: now,
+  };
+}
+
+export function getAdminActiveLiveUsers(): AdminLiveUsersSnapshot {
+  const rt = getRuntime();
+  const now = Date.now();
+  rolloverDayIfNeeded(rt, now);
+  pruneSessions(rt, now);
+
+  let registeredCount = 0;
+  let guestCount = 0;
+  let watchingCount = 0;
+
+  const users: ActiveLiveUserRow[] = Array.from(rt.sessions.values()).map((s) => {
+    const isRegistered = Boolean(s.userUid);
+    if (isRegistered) registeredCount += 1;
+    else guestCount += 1;
+    const isWatching = Boolean(s.watchingSlug && s.watchingTitle);
+    if (isWatching) watchingCount += 1;
+
+    return {
+      sessionId: s.sessionId,
+      ip: s.ip || 'unknown',
+      isRegistered,
+      userUid: s.userUid,
+      userName: s.userName,
+      userEmail: s.userEmail,
+      path: s.path || '/',
+      watchingSlug: s.watchingSlug,
+      watchingTitle: s.watchingTitle,
+      watchingDurationSec:
+        isWatching && s.watchingStartedAt > 0
+          ? Math.max(0, Math.floor((now - s.watchingStartedAt) / 1000))
+          : 0,
+      device: s.device || 'Necunoscut',
+      startedAt: s.startedAt || s.lastSeenAt,
+      lastSeenAt: s.lastSeenAt,
+      durationSec: Math.max(0, Math.floor((now - (s.startedAt || s.lastSeenAt)) / 1000)),
+    };
+  });
+
+  users.sort((a, b) => {
+    const aWatch = a.watchingSlug ? 1 : 0;
+    const bWatch = b.watchingSlug ? 1 : 0;
+    if (bWatch !== aWatch) return bWatch - aWatch;
+    const aReg = a.isRegistered ? 1 : 0;
+    const bReg = b.isRegistered ? 1 : 0;
+    if (bReg !== aReg) return bReg - aReg;
+    if (b.durationSec !== a.durationSec) return b.durationSec - a.durationSec;
+    return b.lastSeenAt - a.lastSeenAt;
+  });
+
+  return {
+    onlineCount: users.length,
+    registeredCount,
+    guestCount,
+    watchingCount,
+    updatedAt: now,
+    users,
   };
 }

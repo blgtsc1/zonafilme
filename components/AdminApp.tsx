@@ -44,6 +44,7 @@ import { enrichSingleMovieFromTmdb } from '@/lib/tmdbEnrichClient';
 import { applyTheme, type SiteTheme } from '@/lib/userLibrary';
 import { AccessDeniedScreen } from './AccessDeniedScreen';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
+import { AdminLiveUsersPanel } from './AdminLiveUsersPanel';
 import { AdminCategoriesPanel } from './AdminCategoriesPanel';
 import { AdminCommentsPanel } from './AdminCommentsPanel';
 import { AdminReportsPanel } from './AdminReportsPanel';
@@ -64,7 +65,7 @@ import { MovieForm, type MovieSubmitSubtitleOptions } from './MovieForm';
 import { readFileAsBase64, SubtitleManagerModal } from './SubtitleManagerModal';
 import { ToastNotification, type ToastMessage } from './ToastNotification';
 
-type ActiveView = 'dashboard' | 'series' | 'announcements' | 'premium' | 'donations' | 'chat' | 'users' | 'contact' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
+type ActiveView = 'dashboard' | 'series' | 'announcements' | 'premium' | 'donations' | 'chat' | 'users' | 'live-users' | 'contact' | 'categories' | 'comments' | 'requests' | 'reports' | 'analytics' | 'create' | 'edit';
 type AdminStatus = 'idle' | 'checking' | 'authorized' | 'denied';
 
 function extractFriendlyError(err: unknown, fallback: string): string {
@@ -120,6 +121,7 @@ function AdminAppInner() {
   const [enrichingId, setEnrichingId] = useState<string | null>(null);
   const [movieToDelete, setMovieToDelete] = useState<Movie | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [liveUsersCount, setLiveUsersCount] = useState(0);
 
   // Toast feedback
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -442,6 +444,21 @@ function AdminAppInner() {
             firebaseUser
               .getIdToken()
               .then((token) =>
+                fetch('/api/admin/live-users', {
+                  headers: { Authorization: `Bearer ${token}` },
+                  cache: 'no-store',
+                })
+              )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d: { onlineCount?: number } | null) => {
+                if (active && typeof d?.onlineCount === 'number') {
+                  setLiveUsersCount(d.onlineCount);
+                }
+              })
+              .catch(() => undefined);
+            firebaseUser
+              .getIdToken()
+              .then((token) =>
                 fetch('/api/admin/reports', {
                   headers: { Authorization: `Bearer ${token}` },
                   cache: 'no-store',
@@ -513,6 +530,13 @@ function AdminAppInner() {
 
   const openDashboard = () => {
     setView('dashboard');
+    setEditingMovie(null);
+    setFormServerError(null);
+    setMobileMenuOpen(false);
+  };
+
+  const openLiveUsers = () => {
+    setView('live-users');
     setEditingMovie(null);
     setFormServerError(null);
     setMobileMenuOpen(false);
@@ -1325,6 +1349,8 @@ function AdminAppInner() {
         ? 'Moderare Chat'
       : view === 'users'
         ? 'Utilizatori înregistrați'
+      : view === 'live-users'
+        ? 'Utilizatori activi (live)'
       : view === 'contact'
         ? 'Mesaje Contact'
       : view === 'categories'
@@ -1576,6 +1602,29 @@ function AdminAppInner() {
 
             <button
               type="button"
+              onClick={openLiveUsers}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                view === 'live-users'
+                  ? 'bg-white/[0.06] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className="relative flex h-2.5 w-2.5 shrink-0 ml-0.5 mr-0.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                </span>
+                <span className="truncate">Utilizatori activi</span>
+              </span>
+              {liveUsersCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-extrabold font-mono tabular-nums">
+                  {liveUsersCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={openAnalytics}
               className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                 view === 'analytics'
@@ -1731,6 +1780,7 @@ function AdminAppInner() {
                 Catalog filme
               </button>
             ) : view === 'dashboard' ||
+            view === 'live-users' ||
             view === 'analytics' ||
             view === 'categories' ||
             view === 'comments' ||
@@ -1815,6 +1865,12 @@ function AdminAppInner() {
             <AdminReportsPanel
               onNotify={showToast}
               onOpenCountChange={setOpenReportsCount}
+            />
+          ) : view === 'live-users' ? (
+            <AdminLiveUsersPanel
+              user={user}
+              onNotify={showToast}
+              onCountChange={setLiveUsersCount}
             />
           ) : view === 'analytics' ? (
             <AdminAnalyticsPanel onNotify={showToast} />
