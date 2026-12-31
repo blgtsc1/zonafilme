@@ -241,64 +241,18 @@ function AdminAppInner() {
     [showToast]
   );
 
-  const toCatalogSnapshot = (movie: Movie) => ({
-    id: movie.id,
-    title: movie.title.trim(),
-    slug: movie.slug.trim(),
-    year: Number(movie.year) || new Date().getFullYear(),
-    genres: Array.isArray(movie.genres) ? movie.genres : [],
-    duration: Number(movie.duration) || 0,
-    description: movie.description || '',
-    cast: movie.cast || '',
-    posterUrl: movie.posterUrl || '',
-    trailerUrl: movie.trailerUrl || '',
-    watchUrl: (movie.watchUrl || '').trim(),
-    rating: Number(movie.rating) || 0,
-    tmdbId: movie.tmdbId || '',
-    status: movie.status,
-    createdAtIso:
-      movie.createdAt?.toDate?.()?.toISOString?.() || movie.createdAtIso || undefined,
-    updatedAtIso:
-      movie.updatedAt?.toDate?.()?.toISOString?.() ||
-      movie.updatedAtIso ||
-      new Date().toISOString(),
-  });
-
-  const syncFullCatalogToServer = useCallback(async (movieList: Movie[]) => {
-    const activeUser = auth.currentUser;
-    if (!activeUser) return;
-    const published = movieList
-      .filter((m) => m.status === 'publicat' && m.slug.trim() && m.title.trim())
-      .map(toCatalogSnapshot);
-    if (published.length === 0) return;
-    try {
-      const token = await activeUser.getIdToken();
-      await fetch('/api/admin/movie-extras', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ catalogSync: published }),
-      });
-    } catch {
-      // ignore
-    }
-  }, []);
-
   const loadMovies = useCallback(async () => {
     setMoviesLoading(true);
     try {
       const list = await fetchAllMovies();
       setMovies(list);
       void loadSubtitlesMap();
-      void syncFullCatalogToServer(list);
     } catch (err) {
       showToast('error', extractFriendlyError(err, 'Nu s-a putut încărca lista de filme.'));
     } finally {
       setMoviesLoading(false);
     }
-  }, [loadSubtitlesMap, showToast, syncFullCatalogToServer]);
+  }, [loadSubtitlesMap, showToast]);
 
   // Auth listener + admin authorization + initial catalog fetch
   useEffect(() => {
@@ -625,66 +579,6 @@ function AdminAppInner() {
     setFormServerError(null);
     setMobileMenuOpen(false);
   };
-
-  const invalidateCatalogCache = useCallback(
-    async (movieSnapshot?: {
-      id: string;
-      title: string;
-      slug: string;
-      year: number;
-      genres: string[];
-      duration: number;
-      description: string;
-      cast: string;
-      posterUrl: string;
-      trailerUrl: string;
-      watchUrl: string;
-      rating: number;
-      tmdbId: string;
-      status?: string;
-      createdAtIso?: string;
-    }) => {
-      const activeUser = auth.currentUser;
-      if (!activeUser) return;
-      try {
-        const token = await activeUser.getIdToken();
-        await fetch('/api/admin/movie-extras', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(
-            movieSnapshot ? { movieSnapshot } : { invalidateOnly: true }
-          ),
-        });
-      } catch {
-        // ignore
-      }
-    },
-    []
-  );
-
-  const removeMovieFromServerCache = useCallback(
-    async (target: { id: string; slug: string }) => {
-      const activeUser = auth.currentUser;
-      if (!activeUser) return;
-      try {
-        const token = await activeUser.getIdToken();
-        await fetch('/api/admin/movie-extras', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ removeMovie: target }),
-        });
-      } catch {
-        // ignore
-      }
-    },
-    []
-  );
 
   const openCreateForm = () => {
     setEditingMovie(null);
@@ -1179,27 +1073,6 @@ function AdminAppInner() {
         }
       }
 
-      await invalidateCatalogCache({
-        id: editingMovie?.id || preparedData.slug,
-        title: preparedData.title.trim(),
-        slug: preparedData.slug,
-        year: Number(preparedData.year) || new Date().getFullYear(),
-        genres: preparedData.genres,
-        duration: Number(preparedData.duration) || 0,
-        description: preparedData.description,
-        cast: preparedData.cast,
-        posterUrl: preparedData.posterUrl,
-        trailerUrl: preparedData.trailerUrl,
-        watchUrl: preparedData.watchUrl.trim(),
-        rating: Number(preparedData.rating) || 0,
-        tmdbId: preparedData.tmdbId,
-        status: preparedData.status,
-        createdAtIso: editingMovie
-          ? editingMovie.createdAt?.toDate?.()?.toISOString?.() ||
-            editingMovie.createdAtIso ||
-            undefined
-          : new Date().toISOString(),
-      });
       showToast('success', successMsg);
       await loadMovies();
       openDashboard();
@@ -1222,9 +1095,6 @@ function AdminAppInner() {
       setMovies(refreshedList);
       void loadSubtitlesMap();
       const updated = refreshedList.find((m) => m.id === movie.id);
-      if (updated) {
-        await invalidateCatalogCache(toCatalogSnapshot(updated));
-      }
       let silTvSuffix = '';
       if (updated && updated.watchUrl.trim()) {
         const syncRes = await syncMoviesToSilTv(
@@ -1282,7 +1152,6 @@ function AdminAppInner() {
           },
         ]);
       }
-      await invalidateCatalogCache(toCatalogSnapshot({ ...movie, status: nextStatus }));
       showToast(
         'success',
         nextStatus === 'publicat'
@@ -1302,7 +1171,6 @@ function AdminAppInner() {
       await deleteMovie(movie.id);
       setMovies((prev) => prev.filter((m) => m.id !== movie.id));
       setMovieToDelete(null);
-      await removeMovieFromServerCache({ id: movie.id, slug: movie.slug });
       showToast('success', `Filmul „${movie.title}” a fost șters definitiv.`);
     } catch (err) {
       showToast('error', extractFriendlyError(err, 'Nu s-a putut șterge filmul.'));

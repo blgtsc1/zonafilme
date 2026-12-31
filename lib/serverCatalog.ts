@@ -76,13 +76,9 @@ export function invalidatePublicCatalogCache(): void {
 }
 
 export function upsertCatalogMovieSnapshot(movie: CatalogMovieSnapshotInput): void {
-  if (movie.status === 'ciorna') {
-    removeMovieSnapshotLocal({ id: movie.id, slug: movie.slug });
-    return;
-  }
   upsertMovieSnapshotLocal({
     ...movie,
-    status: 'publicat',
+    status: movie.status === 'ciorna' ? 'ciorna' : 'publicat',
   });
 }
 
