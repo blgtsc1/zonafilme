@@ -41,6 +41,22 @@ interface HlsVideoPlayerProps {
   onReloadRequest?: () => void;
 }
 
+interface WebkitFullscreenDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+}
+
+interface WebkitFullscreenElement extends HTMLDivElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
+
+interface WebkitFullscreenVideo extends HTMLVideoElement {
+  webkitSupportsFullscreen?: boolean;
+  webkitDisplayingFullscreen?: boolean;
+  webkitEnterFullscreen?: () => void;
+  webkitExitFullscreen?: () => void;
+}
+
 interface VttCue {
   start: number;
   end: number;
@@ -177,6 +193,8 @@ export function HlsVideoPlayer({
 }: HlsVideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const nativeTrackRef = useRef<HTMLTrackElement | null>(null);
+  const isNativeIosFsRef = useRef(false);
   const hlsRef = useRef<Hls | null>(null);
   const hideControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onPlaybackStartRef = useRef(onPlaybackStart);
@@ -232,6 +250,8 @@ export function HlsVideoPlayer({
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
+  const isAnyFullscreen = isFullscreen || pseudoFullscreen;
   const [showControls, setShowControls] = useState(true);
 
   const [qualities, setQualities] = useState<QualityLevel[]>([]);
@@ -845,14 +865,59 @@ export function HlsVideoPlayer({
     };
   }, []);
 
-  // Fullscreen listener
+  // Fullscreen listeners (standard, webkit, and iOS native <video> fullscreen + subtitle handoff)
   useEffect(() => {
+    const doc = document as WebkitFullscreenDocument;
+    const video = videoRef.current as WebkitFullscreenVideo | null;
+
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
     };
+    const onIosBeginFs = () => {
+      isNativeIosFsRef.current = true;
+      setIsFullscreen(true);
+      const nativeTrack = nativeTrackRef.current?.track;
+      if (nativeTrack && externalSubPreferredRef.current) {
+        nativeTrack.mode = 'showing';
+      }
+    };
+    const onIosEndFs = () => {
+      isNativeIosFsRef.current = false;
+      setIsFullscreen(false);
+      const nativeTrack = nativeTrackRef.current?.track;
+      if (nativeTrack) {
+        nativeTrack.mode = 'disabled';
+      }
+    };
+
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    video?.addEventListener('webkitbeginfullscreen', onIosBeginFs);
+    video?.addEventListener('webkitendfullscreen', onIosEndFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+      video?.removeEventListener('webkitbeginfullscreen', onIosBeginFs);
+      video?.removeEventListener('webkitendfullscreen', onIosEndFs);
+    };
   }, []);
+
+  // Lock body scroll and listen for Escape while in CSS pseudo-fullscreen fallback
+  useEffect(() => {
+    if (!pseudoFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPseudoFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pseudoFullscreen]);
 
   const revealControlsTemporarily = useCallback(() => {
     const now = performance.now();
@@ -959,14 +1024,82 @@ export function HlsVideoPlayer({
   };
 
   const toggleFullscreen = useCallback(() => {
-    const container = containerRef.current;
+    const doc = document as WebkitFullscreenDocument;
+    const container = containerRef.current as WebkitFullscreenElement | null;
+    const video = videoRef.current as WebkitFullscreenVideo | null;
     if (!container) return;
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else {
-      container.requestFullscreen?.().catch(() => {});
+
+    if (pseudoFullscreen) {
+      setPseudoFullscreen(false);
+      return;
     }
-  }, []);
+
+    if (document.fullscreenElement || doc.webkitFullscreenElement) {
+      if (typeof document.exitFullscreen === 'function') {
+        document.exitFullscreen().catch(() => {});
+      } else if (typeof doc.webkitExitFullscreen === 'function') {
+        doc.webkitExitFullscreen();
+      }
+      return;
+    }
+
+    if (video?.webkitDisplayingFullscreen) {
+      try {
+        video.webkitExitFullscreen?.();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    const enterIosOrPseudoFullscreen = () => {
+      if (video && typeof video.webkitEnterFullscreen === 'function') {
+        const nativeTrack = nativeTrackRef.current?.track;
+        if (nativeTrack && externalSubPreferredRef.current) {
+          nativeTrack.mode = 'showing';
+        }
+        if (video.paused && !hasStarted) {
+          wantPlayRef.current = true;
+          setHasStarted(true);
+          video.play().catch(() => {});
+        }
+        try {
+          video.webkitEnterFullscreen();
+          return;
+        } catch {
+          if (video.readyState >= 1) {
+            setPseudoFullscreen(true);
+            return;
+          }
+          const onReady = () => {
+            try {
+              video.webkitEnterFullscreen?.();
+            } catch {
+              setPseudoFullscreen(true);
+            }
+          };
+          video.addEventListener('loadedmetadata', onReady, { once: true });
+          return;
+        }
+      }
+      setPseudoFullscreen(true);
+    };
+
+    if (typeof container.requestFullscreen === 'function') {
+      container.requestFullscreen().catch(() => enterIosOrPseudoFullscreen());
+    } else if (typeof container.webkitRequestFullscreen === 'function') {
+      try {
+        const maybePromise = container.webkitRequestFullscreen();
+        if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
+          (maybePromise as Promise<void>).catch(() => enterIosOrPseudoFullscreen());
+        }
+      } catch {
+        enterIosOrPseudoFullscreen();
+      }
+    } else {
+      enterIosOrPseudoFullscreen();
+    }
+  }, [hasStarted, pseudoFullscreen]);
 
   const handleQualityChange = (levelIndex: number) => {
     setActiveQuality(levelIndex);
@@ -1006,16 +1139,22 @@ export function HlsVideoPlayer({
   const isExternalSubActive = hasExternalSubtitle && externalSubtitleEnabled && activeSubtitle === -1;
 
   // Whenever our external subtitle overlay is active, ensure embedded HLS / native textTracks stay hidden
+  // (keep native <track> enabled while inside iOS native fullscreen so subtitles stay visible on iPhone)
   useEffect(() => {
     if (!isExternalSubActive) return;
     if (hlsRef.current && hlsRef.current.subtitleTrack !== -1) {
       hlsRef.current.subtitleTrack = -1;
     }
     const video = videoRef.current;
+    const nativeTrack = nativeTrackRef.current?.track;
     if (video) {
       for (let i = 0; i < video.textTracks.length; i += 1) {
-        if (video.textTracks[i].mode !== 'disabled') {
-          video.textTracks[i].mode = 'disabled';
+        const tr = video.textTracks[i];
+        if (isNativeIosFsRef.current && nativeTrack && tr === nativeTrack) {
+          continue;
+        }
+        if (tr.mode !== 'disabled') {
+          tr.mode = 'disabled';
         }
       }
     }
@@ -1068,7 +1207,7 @@ export function HlsVideoPlayer({
 
   const displayedCueText = isExternalSubActive ? activeCueText : '';
 
-  const subtitleTextSizeClass = isFullscreen
+  const subtitleTextSizeClass = isAnyFullscreen
     ? subtitleSize === 'sm'
       ? 'text-xl sm:text-2xl'
       : subtitleSize === 'lg'
@@ -1154,6 +1293,7 @@ export function HlsVideoPlayer({
       tabIndex={0}
       onKeyDown={handleKeyDown}
       onMouseMove={revealControlsTemporarily}
+      onTouchStart={revealControlsTemporarily}
       onMouseLeave={() => {
         if (isPlaying) {
           controlsVisibleRef.current = false;
@@ -1161,7 +1301,11 @@ export function HlsVideoPlayer({
           setOpenMenu('none');
         }
       }}
-      className="relative w-full aspect-video bg-black rounded-xl overflow-hidden select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/70 group"
+      className={`${
+        pseudoFullscreen
+          ? 'fixed inset-0 z-[9999] w-screen h-[100dvh] rounded-none'
+          : 'relative w-full aspect-video rounded-xl'
+      } bg-black overflow-hidden select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/70 group`}
     >
       <video
         ref={videoRef}
@@ -1172,7 +1316,17 @@ export function HlsVideoPlayer({
         onDoubleClick={toggleFullscreen}
         aria-label={`Player video ${title}`}
         className="w-full h-full object-contain bg-black cursor-pointer transform-gpu"
-      />
+      >
+        {externalSubUrl && (
+          <track
+            ref={nativeTrackRef}
+            kind="subtitles"
+            src={externalSubUrl}
+            srcLang={externalSubtitle?.language || 'ro'}
+            label={externalSubtitle?.label || 'Română'}
+          />
+        )}
+      </video>
 
       {/* Temporary Subtitle Sync / Toggle OSD Badge */}
       {subtitleOsdText && !errorMessage && (
@@ -1717,10 +1871,10 @@ export function HlsVideoPlayer({
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                aria-label={isFullscreen ? 'Ieși din ecran complet' : 'Ecran complet'}
+                aria-label={isAnyFullscreen ? 'Ieși din ecran complet' : 'Ecran complet'}
                 className="p-2 text-zinc-300 hover:text-white transition-colors cursor-pointer"
               >
-                {isFullscreen ? (
+                {isAnyFullscreen ? (
                   <Minimize className="w-4 h-4" />
                 ) : (
                   <Maximize className="w-4 h-4" />
